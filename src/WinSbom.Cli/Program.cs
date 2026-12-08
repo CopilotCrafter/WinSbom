@@ -103,6 +103,10 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
         var stem = StripExt(output);
         if (csv) { CsvExporter.Components(inv, stem + ".components.csv"); Console.WriteLine("CSV written: " + stem + ".components.csv"); }
         if (html) { HtmlReport.Write(inv, null, null, stem + ".html"); Console.WriteLine("HTML written: " + stem + ".html"); }
+        Console.WriteLine();
+        Console.WriteLine("Collector        Status   Components  Seconds  Message");
+        foreach (var s in inv.Collectors)
+            Console.WriteLine($"{s.Name,-16} {s.Status,-8} {s.Components,10}  {s.Seconds,7:0.0}  {s.Message}");
         foreach (var s in inv.Collectors.Where(s => s.Status == "error"))
             Console.Error.WriteLine($"WARNING: collector {s.Name} failed: {s.Message}");
         return 0;

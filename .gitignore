@@ -1,6 +1,7 @@
-bin/
-obj/
+src/**/bin/
+src/**/obj/
 out/
 *.user
 .vs/
 tests/out/
+tests/fixtures/app/bin/*.dll

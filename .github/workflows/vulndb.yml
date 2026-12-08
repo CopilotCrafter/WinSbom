@@ -1,0 +1,43 @@
+name: vulndb
+
+# Builds the offline vulnerability database (NVD, OSV, CISA KEV, Beckhoff/CERT@VDE CSAF)
+# every Monday and publishes it as the "vulndb" release asset + workflow artifact.
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  vulndb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build CLI
+        run: dotnet build src/WinSbom.Cli -c Release -o out/cli
+      - name: Download feeds and build database
+        run: dotnet out/cli/WinSbomCli.dll vulndb update --cache feeds --out vulndb.json.gz
+      - name: Show download errors (if any)
+        if: always()
+        run: cat feeds/download-errors.txt 2>/dev/null || echo "no download errors"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vulndb
+          path: vulndb.json.gz
+          retention-days: 30
+      - name: Publish as release asset "vulndb"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view vulndb >/dev/null 2>&1 || gh release create vulndb --title "Offline vulnerability database" --notes "Rebuilt weekly by the vulndb workflow. Download vulndb.json.gz and copy it next to WinSbom.exe."
+          gh release upload vulndb vulndb.json.gz --clobber
+          gh release edit vulndb --notes "Rebuilt $(date -u +%Y-%m-%d) by the vulndb workflow. Download vulndb.json.gz and copy it next to WinSbom.exe. $(dotnet out/cli/WinSbomCli.dll vulndb info vulndb.json.gz | tail -1)"

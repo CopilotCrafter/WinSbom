@@ -1,0 +1,106 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.6",
+ "serialNumber": "urn:uuid:00000000-0000-4000-8000-000000000001",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-08T00:00:00Z",
+  "component": {
+   "type": "device",
+   "bom-ref": "machine",
+   "name": "TEST-EQ-PC"
+  }
+ },
+ "components": [
+  {
+   "type": "operating-system",
+   "bom-ref": "os",
+   "name": "Windows 10 Enterprise LTSC 2021",
+   "version": "10.0.19044.3086",
+   "supplier": {
+    "name": "Microsoft Corporation"
+   },
+   "cpe": "cpe:2.3:o:microsoft:windows_10_21h2:10.0.19044.3086:*:*:*:*:*:x64:*",
+   "properties": [
+    {
+     "name": "winsbom:cpe-source",
+     "value": "derived"
+    },
+    {
+     "name": "winsbom:key",
+     "value": "operating-system|windows"
+    }
+   ]
+  },
+  {
+   "type": "application",
+   "bom-ref": "7zip",
+   "name": "7-Zip 22.01 (x64)",
+   "version": "22.01",
+   "supplier": {
+    "name": "Igor Pavlov"
+   },
+   "cpe": "cpe:2.3:a:igor:7-zip:22.01:*:*:*:*:*:*:*",
+   "properties": [
+    {
+     "name": "winsbom:cpe-source",
+     "value": "heuristic"
+    },
+    {
+     "name": "winsbom:key",
+     "value": "app|7-zip (x64)|x64|machine"
+    }
+   ]
+  },
+  {
+   "type": "framework",
+   "bom-ref": "tc",
+   "name": "TwinCAT 3",
+   "version": "3.1.4024.56",
+   "supplier": {
+    "name": "Beckhoff Automation GmbH & Co. KG"
+   },
+   "cpe": "cpe:2.3:a:beckhoff:twincat:3.1.4024.56:*:*:*:*:*:*:*",
+   "properties": [
+    {
+     "name": "winsbom:cpe-source",
+     "value": "derived"
+    },
+    {
+     "name": "winsbom:key",
+     "value": "twincat|twincat3"
+    },
+    {
+     "name": "winsbom:vendor-family",
+     "value": "beckhoff"
+    }
+   ]
+  },
+  {
+   "type": "application",
+   "bom-ref": "np",
+   "name": "Notepad++ (64-bit x64)",
+   "version": "8.5.3",
+   "supplier": {
+    "name": "Notepad++ Team"
+   },
+   "properties": [
+    {
+     "name": "winsbom:key",
+     "value": "app|notepad++|x64|machine"
+    }
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "machine",
+   "dependsOn": [
+    "os",
+    "7zip",
+    "tc",
+    "np"
+   ]
+  }
+ ]
+}

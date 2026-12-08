@@ -1,0 +1,92 @@
+{
+ "document": {
+  "category": "csaf_security_advisory",
+  "csaf_version": "2.0",
+  "title": "SYNTHETIC TEST: TwinCAT runtime issue",
+  "publisher": {
+   "category": "vendor",
+   "name": "Beckhoff Automation GmbH & Co. KG",
+   "namespace": "https://www.beckhoff.com"
+  },
+  "references": [
+   {
+    "category": "self",
+    "url": "https://example.invalid/VDE-TEST-0001.json",
+    "summary": "self"
+   }
+  ],
+  "tracking": {
+   "id": "VDE-TEST-0001",
+   "initial_release_date": "2026-01-01T00:00:00Z",
+   "current_release_date": "2026-01-01T00:00:00Z",
+   "status": "final",
+   "version": "1",
+   "revision_history": []
+  }
+ },
+ "product_tree": {
+  "branches": [
+   {
+    "category": "vendor",
+    "name": "Beckhoff",
+    "branches": [
+     {
+      "category": "product_name",
+      "name": "TwinCAT 3",
+      "branches": [
+       {
+        "category": "product_version_range",
+        "name": "vers:intdot/<3.1.4024.60",
+        "product": {
+         "product_id": "CSAFPID-0001",
+         "name": "Beckhoff TwinCAT 3 <3.1.4024.60"
+        }
+       },
+       {
+        "category": "product_version",
+        "name": "3.1.4024.60",
+        "product": {
+         "product_id": "CSAFPID-0002",
+         "name": "Beckhoff TwinCAT 3 3.1.4024.60"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "vulnerabilities": [
+  {
+   "cve": "CVE-0000-0001",
+   "title": "SYNTHETIC TEST: ADS router IOCTL access control",
+   "notes": [
+    {
+     "category": "summary",
+     "text": "Synthetic advisory used by WinSbom tests."
+    }
+   ],
+   "product_status": {
+    "known_affected": [
+     "CSAFPID-0001"
+    ],
+    "fixed": [
+     "CSAFPID-0002"
+    ]
+   },
+   "scores": [
+    {
+     "products": [
+      "CSAFPID-0001"
+     ],
+     "cvss_v3": {
+      "version": "3.1",
+      "baseScore": 7.8,
+      "baseSeverity": "HIGH",
+      "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+     }
+    }
+   ]
+  }
+ ]
+}

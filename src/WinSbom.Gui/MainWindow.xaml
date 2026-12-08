@@ -1,0 +1,322 @@
+<Window x:Class="WinSbom.Gui.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:WinSbom.Gui"
+        Title="WinSbom – SBOM &amp; vulnerability tool" Height="820" Width="1380" MinHeight="560" MinWidth="980"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13"
+        Loaded="OnLoaded" Closing="OnClosing">
+  <Window.Resources>
+    <Style x:Key="SevCell" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="4,0"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Severity}" Value="CRITICAL"><Setter Property="Foreground" Value="#8B1A1A"/></DataTrigger>
+        <DataTrigger Binding="{Binding Severity}" Value="HIGH"><Setter Property="Foreground" Value="#C2410C"/></DataTrigger>
+        <DataTrigger Binding="{Binding Severity}" Value="MEDIUM"><Setter Property="Foreground" Value="#B7791F"/></DataTrigger>
+        <DataTrigger Binding="{Binding Severity}" Value="LOW"><Setter Property="Foreground" Value="#2F6F4F"/></DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="KevCell" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Kev}" Value="KEV"><Setter Property="Background" Value="Black"/></DataTrigger>
+      </Style.Triggers>
+    </Style>
+  </Window.Resources>
+
+  <DockPanel>
+    <!-- Menu -->
+    <Menu DockPanel.Dock="Top" Padding="4,2">
+      <MenuItem Header="_File">
+        <MenuItem Header="_Open SBOM…" Click="OnOpenSbom"/>
+        <MenuItem Header="_Save SBOM as…" Click="OnSaveSbom" x:Name="MenuSave" IsEnabled="False"/>
+        <Separator/>
+        <MenuItem Header="Load _vulnerability database…" Click="OnLoadDb"/>
+        <Separator/>
+        <MenuItem Header="E_xit" Click="OnExit"/>
+      </MenuItem>
+      <MenuItem Header="_Export" x:Name="MenuExport" IsEnabled="False">
+        <MenuItem Header="SBOM (CycloneDX 1.6 JSON)…" Click="OnSaveSbom"/>
+        <MenuItem Header="SBOM with vulnerabilities (CycloneDX + VEX)…" Click="OnExportSbomVex"/>
+        <MenuItem Header="VEX only (CycloneDX)…" Click="OnExportVex"/>
+        <Separator/>
+        <MenuItem Header="Components CSV…" Click="OnExportComponentsCsv"/>
+        <MenuItem Header="Findings CSV…" Click="OnExportFindingsCsv"/>
+        <MenuItem Header="HTML report…" Click="OnExportHtml"/>
+      </MenuItem>
+      <MenuItem Header="_Help">
+        <MenuItem Header="How to build the offline vulnerability database" Click="OnHelpDb"/>
+        <MenuItem Header="_About" Click="OnAbout"/>
+      </MenuItem>
+    </Menu>
+
+    <!-- Status bar -->
+    <StatusBar DockPanel.Dock="Bottom" Background="{StaticResource Panel}">
+      <StatusBarItem><TextBlock x:Name="StatusText" Text="Ready"/></StatusBarItem>
+      <Separator/>
+      <StatusBarItem><TextBlock x:Name="SbomText" Foreground="{StaticResource Muted}" Text="No SBOM loaded"/></StatusBarItem>
+      <Separator/>
+      <StatusBarItem><TextBlock x:Name="DbText" Foreground="{StaticResource Muted}" Text="No vulnerability database"/></StatusBarItem>
+    </StatusBar>
+
+    <!-- Elevation banner -->
+    <Border x:Name="AdminBanner" DockPanel.Dock="Top" Background="#FFF4E5" BorderBrush="#F5C98B" BorderThickness="0,0,0,1" Padding="12,6" Visibility="Collapsed">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Restart as administrator" Click="OnRestartElevated"/>
+        <TextBlock VerticalAlignment="Center" TextWrapping="Wrap"
+                   Text="Not running as administrator: drivers, other users' programs and some Appx packages may be missing from the scan."/>
+      </DockPanel>
+    </Border>
+
+    <TabControl x:Name="Tabs" Margin="8">
+      <!-- ============================== SCAN ============================== -->
+      <TabItem Header="  Scan  ">
+        <Grid Margin="10">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="360"/>
+            <ColumnDefinition Width="12"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <TextBlock Style="{StaticResource SectionHeader}" Margin="0,0,0,4" Text="What to scan"/>
+              <CheckBox x:Name="OptDeep" IsChecked="True" Content="Deep scan inside application folders (files + dependencies)"/>
+              <CheckBox x:Name="OptTwinCat" IsChecked="True" Content="Beckhoff TwinCAT (version, packages, PLC libraries, boot project)"/>
+              <CheckBox x:Name="OptHotfixes" IsChecked="True" Content="Windows updates (KB list)"/>
+              <CheckBox x:Name="OptMsDrivers" Content="Include Microsoft inbox drivers"/>
+              <CheckBox x:Name="OptSystemAppx" Content="Include Windows system Appx packages"/>
+              <CheckBox x:Name="OptMsFiles" Content="Deep scan Microsoft application folders too"/>
+              <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <TextBlock VerticalAlignment="Center" Text="Files in deep scan:" Margin="0,0,8,0"/>
+                <ComboBox x:Name="OptFiles" Width="190" SelectedIndex="1">
+                  <ComboBoxItem Content="None (packages only)"/>
+                  <ComboBoxItem Content="Executables (EXE/DLL/SYS)"/>
+                  <ComboBoxItem Content="All files"/>
+                </ComboBox>
+              </StackPanel>
+
+              <TextBlock Style="{StaticResource SectionHeader}" Text="Details"/>
+              <CheckBox x:Name="OptHash" IsChecked="True" Content="SHA-256 hashes"/>
+              <CheckBox x:Name="OptSigners" IsChecked="True" Content="Authenticode signer"/>
+              <CheckBox x:Name="OptCpe" IsChecked="True" Content="Generate CPE identifiers (for CVE matching)"/>
+
+              <TextBlock Style="{StaticResource SectionHeader}" Text="Extra folders (your own software, PLC projects)"/>
+              <ListBox x:Name="PathList" Height="110"/>
+              <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <Button Content="Add folder…" Click="OnAddPath"/>
+                <Button Content="Remove" Click="OnRemovePath"/>
+              </StackPanel>
+
+              <TextBlock Style="{StaticResource SectionHeader}" Text="Save SBOM to"/>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="…" Margin="6,0,0,0" Padding="8,2" Click="OnBrowseOutput"/>
+                <TextBox x:Name="OutputPath" VerticalContentAlignment="Center"/>
+              </DockPanel>
+
+              <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                <Button x:Name="StartButton" Content="Start scan" FontWeight="SemiBold" Padding="20,6" Click="OnStartScan"/>
+                <Button x:Name="CancelButton" Content="Cancel" IsEnabled="False" Click="OnCancelScan"/>
+              </StackPanel>
+              <ProgressBar x:Name="ScanProgress" Height="8" Margin="0,10,0,0" Maximum="1"/>
+              <TextBlock x:Name="ScanStep" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/>
+            </StackPanel>
+          </ScrollViewer>
+          <DockPanel Grid.Column="2">
+            <TextBlock DockPanel.Dock="Top" Style="{StaticResource SectionHeader}" Margin="0,0,0,4" Text="Log"/>
+            <TextBox x:Name="LogBox" IsReadOnly="True" FontFamily="Consolas" FontSize="12" VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" Background="{StaticResource Panel}"/>
+          </DockPanel>
+        </Grid>
+      </TabItem>
+
+      <!-- ============================== INVENTORY ============================== -->
+      <TabItem Header="  Inventory  ">
+        <DockPanel Margin="10">
+          <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <RadioButton x:Name="ViewTree" Content="Tree" IsChecked="True" Margin="0,4,12,0" Checked="OnInventoryViewChanged"/>
+            <RadioButton x:Name="ViewList" Content="List" Margin="0,4,18,0" Checked="OnInventoryViewChanged"/>
+            <TextBlock Text="Search:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <TextBox x:Name="InvSearch" Width="240" VerticalContentAlignment="Center" TextChanged="OnInventoryFilterChanged"/>
+            <TextBlock Text="Type:" VerticalAlignment="Center" Margin="14,0,6,0"/>
+            <ComboBox x:Name="InvType" Width="150" SelectionChanged="OnInventoryFilterChanged"/>
+            <CheckBox x:Name="InvBeckhoff" Content="Beckhoff only" Margin="14,4,0,0" Checked="OnInventoryFilterChanged" Unchecked="OnInventoryFilterChanged"/>
+            <CheckBox x:Name="InvUnsigned" Content="Unsigned executables" Margin="14,4,0,0" Checked="OnInventoryFilterChanged" Unchecked="OnInventoryFilterChanged"/>
+            <CheckBox x:Name="InvPackages" Content="Packages only (purl)" Margin="14,4,0,0" Checked="OnInventoryFilterChanged" Unchecked="OnInventoryFilterChanged"/>
+            <TextBlock x:Name="InvCount" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="18,0,0,0"/>
+          </WrapPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="3*"/>
+              <ColumnDefinition Width="6"/>
+              <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+            <Grid>
+              <TreeView x:Name="InvTree" SelectedItemChanged="OnTreeSelected" BorderBrush="{StaticResource Line}">
+                <TreeView.ItemContainerStyle>
+                  <Style TargetType="TreeViewItem">
+                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                  </Style>
+                </TreeView.ItemContainerStyle>
+                <TreeView.ItemTemplate>
+                  <HierarchicalDataTemplate DataType="{x:Type local:ComponentNode}" ItemsSource="{Binding Children}">
+                    <StackPanel Orientation="Horizontal" Margin="0,1">
+                      <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3"
+                              Width="40" Margin="0,0,6,0">
+                        <TextBlock Text="{Binding TypeLabel}" FontSize="10" HorizontalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                      </Border>
+                      <TextBlock Text="{Binding Display}"/>
+                    </StackPanel>
+                  </HierarchicalDataTemplate>
+                </TreeView.ItemTemplate>
+              </TreeView>
+              <DataGrid x:Name="InvGrid" Visibility="Collapsed" SelectionChanged="OnGridSelected">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="100"/>
+                  <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="120"/>
+                  <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*"/>
+                  <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="110"/>
+                  <DataGridTextColumn Header="Supplier" Binding="{Binding Supplier}" Width="*"/>
+                  <DataGridTextColumn Header="Identifier" Binding="{Binding Purl}" Width="*"/>
+                </DataGrid.Columns>
+              </DataGrid>
+            </Grid>
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent"/>
+            <DockPanel Grid.Column="2">
+              <StackPanel DockPanel.Dock="Top" Margin="4,0,0,6">
+                <TextBlock x:Name="DetailTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Text="Select a component"/>
+                <TextBlock x:Name="DetailSub" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+              </StackPanel>
+              <DataGrid x:Name="DetailGrid">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Property" Binding="{Binding Name}" Width="190"/>
+                  <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*">
+                    <DataGridTextColumn.ElementStyle>
+                      <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+                    </DataGridTextColumn.ElementStyle>
+                  </DataGridTextColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+            </DockPanel>
+          </Grid>
+        </DockPanel>
+      </TabItem>
+
+      <!-- ============================== VULNERABILITIES ============================== -->
+      <TabItem Header="  Vulnerabilities  ">
+        <DockPanel Margin="10">
+          <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <Button x:Name="CheckButton" Content="Check vulnerabilities" FontWeight="SemiBold" Click="OnCheck"/>
+            <Button Content="Load database…" Click="OnLoadDb"/>
+            <TextBlock Text="Severity ≥" VerticalAlignment="Center" Margin="12,0,6,0"/>
+            <ComboBox x:Name="VSeverity" Width="100" SelectedIndex="0" SelectionChanged="OnVulnFilterChanged">
+              <ComboBoxItem Content="All"/><ComboBoxItem Content="Low"/><ComboBoxItem Content="Medium"/><ComboBoxItem Content="High"/><ComboBoxItem Content="Critical"/>
+            </ComboBox>
+            <TextBlock Text="Confidence ≥" VerticalAlignment="Center" Margin="12,0,6,0"/>
+            <ComboBox x:Name="VConfidence" Width="90" SelectedIndex="0" SelectionChanged="OnVulnFilterChanged">
+              <ComboBoxItem Content="Low"/><ComboBoxItem Content="Medium"/><ComboBoxItem Content="High"/>
+            </ComboBox>
+            <CheckBox x:Name="VKev" Content="Known exploited only" Margin="12,4,0,0" Checked="OnVulnFilterChanged" Unchecked="OnVulnFilterChanged"/>
+            <CheckBox x:Name="VBeckhoff" Content="Beckhoff only" Margin="12,4,0,0" Checked="OnVulnFilterChanged" Unchecked="OnVulnFilterChanged"/>
+            <CheckBox x:Name="VHideTriaged" Content="Hide not affected / false positive / resolved" Margin="12,4,0,0" Checked="OnVulnFilterChanged" Unchecked="OnVulnFilterChanged"/>
+            <TextBlock Text="Search:" VerticalAlignment="Center" Margin="12,0,6,0"/>
+            <TextBox x:Name="VSearch" Width="180" VerticalContentAlignment="Center" TextChanged="OnVulnFilterChanged"/>
+          </WrapPanel>
+          <TextBlock x:Name="VSummary" DockPanel.Dock="Top" Foreground="{StaticResource Muted}" Margin="0,0,0,6"
+                     Text="Load a vulnerability database and press 'Check vulnerabilities'."/>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="3*"/>
+              <ColumnDefinition Width="6"/>
+              <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+            <DataGrid x:Name="VulnGrid" SelectionChanged="OnVulnSelected">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="80" ElementStyle="{StaticResource SevCell}" SortMemberPath="SeverityRank"/>
+                <DataGridTextColumn Header="Score" Binding="{Binding Score}" Width="50"/>
+                <DataGridTextColumn Header="" Binding="{Binding Kev}" Width="38" ElementStyle="{StaticResource KevCell}"/>
+                <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="140"/>
+                <DataGridTextColumn Header="Component" Binding="{Binding Component}" Width="2*"/>
+                <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="100"/>
+                <DataGridTextColumn Header="Fixed in" Binding="{Binding FixedIn}" Width="90"/>
+                <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="80"/>
+                <DataGridTextColumn Header="Confidence" Binding="{Binding Confidence}" Width="80"/>
+                <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="*"/>
+              </DataGrid.Columns>
+            </DataGrid>
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent"/>
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+              <StackPanel x:Name="VDetail" Margin="6,0,0,0" IsEnabled="False">
+                <TextBlock x:Name="VTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Text="Select a finding"/>
+                <TextBlock x:Name="VSub" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                <TextBlock Margin="0,6,0,0"><Hyperlink x:Name="VLink" Click="OnOpenLink"><Run x:Name="VLinkText"/></Hyperlink></TextBlock>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="Description"/>
+                <TextBox x:Name="VDesc" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent"/>
+                <TextBlock Style="{StaticResource SectionHeader}" Text="Why it matched"/>
+                <TextBox x:Name="VMatch" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Muted}"/>
+
+                <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,8,0,0">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource SectionHeader}" Margin="0,0,0,4" Text="Your verdict"/>
+                    <TextBlock x:Name="VStale" Foreground="#B7791F" TextWrapping="Wrap" Visibility="Collapsed"
+                               Text="This verdict was given for a different component version – please review."/>
+                    <ComboBox x:Name="TStatus" Width="200" HorizontalAlignment="Left" SelectionChanged="OnTriageStatusChanged"/>
+                    <TextBlock x:Name="TJustLabel" Text="Justification (not affected)" Margin="0,8,0,2"/>
+                    <ComboBox x:Name="TJustification" Width="280" HorizontalAlignment="Left"/>
+                    <TextBlock Text="Comment" Margin="0,8,0,2"/>
+                    <TextBox x:Name="TComment" Height="70" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                      <Button Content="Save verdict" FontWeight="SemiBold" Click="OnSaveTriage"/>
+                      <TextBlock x:Name="TSaved" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+          </Grid>
+        </DockPanel>
+      </TabItem>
+
+      <!-- ============================== DIFF ============================== -->
+      <TabItem Header="  Diff  ">
+        <DockPanel Margin="10">
+          <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition/><RowDefinition/><RowDefinition/>
+            </Grid.RowDefinitions>
+            <TextBlock Text="Old SBOM:" VerticalAlignment="Center" Margin="0,0,8,4"/>
+            <TextBox x:Name="DiffOld" Grid.Column="1" Margin="0,0,6,4" VerticalContentAlignment="Center"/>
+            <Button Grid.Column="2" Content="…" Padding="8,2" Margin="0,0,0,4" Click="OnBrowseDiffOld"/>
+            <TextBlock Grid.Row="1" Text="New SBOM:" VerticalAlignment="Center" Margin="0,0,8,4"/>
+            <TextBox x:Name="DiffNew" Grid.Row="1" Grid.Column="1" Margin="0,0,6,4" VerticalContentAlignment="Center"
+                     ToolTip="Leave empty to compare against the SBOM currently loaded"/>
+            <Button Grid.Row="1" Grid.Column="2" Content="…" Padding="8,2" Margin="0,0,0,4" Click="OnBrowseDiffNew"/>
+            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,4,0,0">
+              <Button Content="Compare" FontWeight="SemiBold" Click="OnCompare"/>
+              <Button Content="Export Markdown…" Click="OnExportDiff"/>
+              <CheckBox x:Name="DiffHideFiles" Content="Hide file-level changes" IsChecked="True" Margin="8,4,0,0" Checked="OnCompare" Unchecked="OnCompare"/>
+              <TextBlock x:Name="DiffSummary" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            </StackPanel>
+          </Grid>
+          <DataGrid x:Name="DiffGrid">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Change" Binding="{Binding Change}" Width="120"/>
+              <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="110"/>
+              <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="130"/>
+              <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*"/>
+              <DataGridTextColumn Header="Old version" Binding="{Binding OldVersion}" Width="140"/>
+              <DataGridTextColumn Header="New version" Binding="{Binding NewVersion}" Width="140"/>
+              <DataGridTextColumn Header="Supplier" Binding="{Binding Supplier}" Width="*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>

@@ -223,7 +223,7 @@ public sealed class TwinCatCollector : ICollector
             c.SetProperty(Props.StartType, Reg.Int(k, "Start")?.ToString());
             c.SetProperty(Props.Signer, pe.Signer);
             c.SetProperty(Props.VendorFamily, "beckhoff");
-            if (ctx.Options.Hash && FileInspector.Sha256(exe) is { } h) c.Hashes.Add(new HashValue { Content = h });
+            if (ctx.Options.Hash) FileInspector.AddHashes(c, exe);
             ctx.Add(c, Name, tc);
         }
     }
@@ -343,7 +343,7 @@ public sealed class TwinCatCollector : ICollector
                     c.SetProperty(Props.Path, file);
                     c.SetProperty("beckhoff:plc-library-repository", repo);
                     if (vendor.Contains("Beckhoff", StringComparison.OrdinalIgnoreCase)) c.SetProperty(Props.VendorFamily, "beckhoff");
-                    if (hash && FileInspector.Sha256(file) is { } h) c.Hashes.Add(new HashValue { Content = h });
+                    if (hash) FileInspector.AddHashes(c, file);
                     yield return c;
                 }
     }
@@ -369,7 +369,7 @@ public sealed class TwinCatCollector : ICollector
             c.SetProperty(Props.Path, f);
             c.SetProperty(Props.Key, $"file|{f}".ToLowerInvariant());
             try { c.SetProperty("winsbom:modified", File.GetLastWriteTimeUtc(f).ToString("o")); } catch { }
-            if (ctx.Options.Hash && FileInspector.Sha256(f) is { } h) c.Hashes.Add(new HashValue { Content = h });
+            if (ctx.Options.Hash) FileInspector.AddHashes(c, f);
             ctx.Add(c, Name, boot);
             n++;
         }

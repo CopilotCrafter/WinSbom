@@ -128,7 +128,7 @@ public sealed class DeepScanCollector : ICollector
             }
             if ((pe.CompanyName ?? "").Contains("Beckhoff", StringComparison.OrdinalIgnoreCase)) c.SetProperty(Props.VendorFamily, "beckhoff");
         }
-        if (ctx.Options.Hash && FileInspector.Sha256(file) is { } h) c.Hashes.Add(new HashValue { Content = h });
+        if (ctx.Options.Hash) FileInspector.AddHashes(c, file);
         return c;
     }
 

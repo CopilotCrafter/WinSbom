@@ -93,6 +93,7 @@ internal sealed class CppSource
             if (result.ContainsKey(key)) continue;
             var c = Library(pkg, ver, "vcpkg", file, "vcpkg installed");
             c.SetProperty("winsbom:vcpkg-triplet", arch);
+            c.SetProperty("winsbom:vcpkg-installed-root", Path.GetDirectoryName(Path.GetDirectoryName(file)!));
             c.SetProperty("winsbom:vcpkg-port-version", f.GetValueOrDefault("Port-Version"));
             result[key] = c;
             if (f.TryGetValue("Depends", out var d))
@@ -399,6 +400,7 @@ internal sealed class CppSource
         var c = new Component { Type = ComponentTypes.Application, Name = name ?? Path.GetFileName(dir), Description = description };
         c.SetProperty(Props.Path, dir);
         c.SetProperty(Props.Key, $"cpp-project|{dir}".ToLowerInvariant());
+        c.SetProperty("winsbom:own-component", "true");
         c.SetProperty("winsbom:language", "C/C++");
         c = _s.Add(c, _s.Owner);
         _s.CppProjects[dir] = c;

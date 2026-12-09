@@ -13,6 +13,15 @@ public static class ComponentTypes
     public const string Firmware = "firmware";
 }
 
+public sealed class ExternalRef
+{
+    /// <summary>CycloneDX external reference type: distribution, source-distribution, vcs, website, bom, rfc-9116, security-contact, advisories, license …</summary>
+    public string Type { get; set; } = "website";
+    public string Url { get; set; } = "";
+    public string? Comment { get; set; }
+    public List<HashValue> Hashes { get; set; } = new();
+}
+
 public sealed class HashValue
 {
     public string Alg { get; set; } = "SHA-256";
@@ -28,10 +37,17 @@ public sealed class Component
     public string? Version { get; set; }
     public string? Group { get; set; }
     public string? Supplier { get; set; }
+    /// <summary>Component creator contact (BSI "Component creator": URL or e-mail).</summary>
+    public string? SupplierUrl { get; set; }
+    public string? SupplierEmail { get; set; }
     public string? Description { get; set; }
     public string? Purl { get; set; }
     public string? Cpe { get; set; }
+    /// <summary>Original licences as found (raw names/ids); written as acknowledgement "declared".</summary>
     public List<string> Licenses { get; set; } = new();
+    /// <summary>Distribution licences (SPDX ids/expressions); written as acknowledgement "concluded".</summary>
+    public List<string> ConcludedLicenses { get; set; } = new();
+    public List<ExternalRef> ExternalReferences { get; set; } = new();
     public List<HashValue> Hashes { get; set; } = new();
     /// <summary>Ordered name/value properties (CycloneDX allows duplicates).</summary>
     public List<KeyValuePair<string, string>> Properties { get; set; } = new();
@@ -62,6 +78,15 @@ public sealed class Component
     public string Key => GetProperty(Props.Key) ?? $"{Type}|{Group}|{Name}".ToLowerInvariant();
 
     public string? Sha256 => Hashes.FirstOrDefault(h => h.Alg == "SHA-256")?.Content;
+    public string? Sha512 => Hashes.FirstOrDefault(h => h.Alg == "SHA-512")?.Content
+                             ?? ExternalReferences.SelectMany(e => e.Hashes).FirstOrDefault(h => h.Alg == "SHA-512")?.Content;
+
+    public void AddExternalRef(string type, string? url, string? comment = null)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        if (ExternalReferences.Any(e => e.Type == type && e.Url == url)) return;
+        ExternalReferences.Add(new ExternalRef { Type = type, Url = url!, Comment = comment });
+    }
 
     public override string ToString() => $"{Name} {Version}";
 }

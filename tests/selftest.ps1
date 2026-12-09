@@ -113,4 +113,60 @@ Assert (@(Get-Content $vj -Raw | ConvertFrom-Json | Where-Object { $_.Id -eq 'CV
 # 6. diff
 $d = Join-Path $out 'diff.json'
 Assert ((Run @('diff', $w, $sbom, '--format', 'json', '--out', $d)) -eq 0) 'diff exits 0'
+# 7. CRA / BSI TR-03183-2 profile, CSAF, releases, delivery SBOM, signing
+$cfg = Join-Path $fx 'winsbom.json'
+$bsi = Join-Path $out 'bsi-source.cdx.json'
+Assert ((Run @('source', (Join-Path $fx 'src'), '--version', '1.3.0', '--config', $cfg, '--out', $bsi, '--quiet')) -eq 0) 'BSI-profile source scan exits 0'
+$bb = Get-Content $bsi -Raw | ConvertFrom-Json
+Assert (@($bb.metadata.manufacturer.contact.email) -contains 'psirt@example.com') 'SBOM creator e-mail (metadata.manufacturer)'
+$stj = $bb.components | Where-Object { $_.name -eq 'System.Text.Json' } | Select-Object -First 1
+Assert (@($stj.externalReferences | Where-Object { $_.type -eq 'distribution' -and $_.hashes.alg -contains 'SHA-512' }).Count -eq 1) 'SHA-512 of deployable NuGet package (distribution reference)'
+Assert (@($stj.properties | Where-Object { $_.name -eq 'bsi:component:filename' -and $_.value -eq 'system.text.json.8.0.0.nupkg' }).Count -eq 1) 'bsi:component:filename'
+foreach ($p in 'executable', 'archive', 'structured') { Assert (@($stj.properties | Where-Object { $_.name -eq "bsi:component:$p" }).Count -eq 1) "bsi:component:$p exactly once" }
+$zl = $bb.components | Where-Object { $_.name -eq 'zlib' -and $_.version -eq '1.2.11' -and ($_.properties | Where-Object { $_.name -eq 'winsbom:ecosystem' -and $_.value -eq 'vcpkg' }) } | Select-Object -First 1
+Assert (@($zl.licenses | Where-Object { $_.license.id -eq 'Zlib' -and $_.license.acknowledgement -eq 'concluded' }).Count -eq 1) 'vcpkg licence from vcpkg.spdx.json (concluded)'
+Assert (@($zl.hashes | Where-Object { $_.alg -eq 'SHA-512' }).Count -eq 1) 'vcpkg deployable DLL hashed (SHA-512)'
+$own = $bb.components | Where-Object { $_.name -eq 'MachineApp' } | Select-Object -First 1
+Assert (@($own.manufacturer.url) -contains 'https://www.example.com') 'own project creator = manufacturer'
+Assert (@($bb.compositions | Where-Object { $_.aggregate -eq 'incomplete' }).Count -ge 1) 'compositions mark unresolved components incomplete'
+$vrc = Run @('validate', $bsi, '--csv', (Join-Path $out 'bsi-issues.csv'))
+Assert ($vrc -eq 2) 'validate reports non-conformance with exit code 2 (fixtures lack NuGet cache / creators)'
+
+# CSAF + gate
+Remove-Item (Join-Path $out 'bsi-source.triage.json') -ErrorAction SilentlyContinue
+Run @('triage', $bsi, '--id', 'CVE-2022-37434', '--component', 'zlib', '--status', 'not-affected', '--justification', 'code_not_reachable', '--comment', 'inflate of gzip headers not used') | Out-Null
+Run @('triage', $bsi, '--id', 'CVE-2021-3711', '--component', 'openssl', '--status', 'affected', '--comment', 'Update OpenSSL to 1.1.1w') | Out-Null
+$vexC = Join-Path $out 'vex.csaf.json'; $advC = Join-Path $out 'advisory.csaf.json'; $vexX = Join-Path $out 'bsi.vex.cdx.json'
+$grc = Run @('check', $bsi, '--db', $db, '--config', $cfg, '--csaf-vex', $vexC, '--csaf-advisory', $advC, '--vex', $vexX, '--gate')
+Assert ($grc -eq 2) 'release gate fails (affected critical + undecided findings)'
+$csafDoc = Get-Content $vexC -Raw | ConvertFrom-Json
+Assert ($csafDoc.document.category -eq 'csaf_vex') 'CSAF VEX written'
+Assert (@($csafDoc.vulnerabilities | Where-Object { $_.cve -eq 'CVE-2022-37434' -and $_.flags.label -contains 'vulnerable_code_not_in_execute_path' }).Count -eq 1) 'not-affected verdict → CSAF flag'
+
+# delivery SBOM, release registry, monitor
+$machine = Join-Path $out 'machine-app.cdx.json'
+Run @('scan', '--path', (Join-Path $fx 'app'), '--product', 'Example Etch Tool', '--version', '4.2.0', '--config', $cfg, '--no-hotfixes', '--out', $machine, '--quiet') | Out-Null
+$delivery = Join-Path $out 'delivery.cdx.json'
+Assert ((Run @('assemble', '--product', 'Example Etch Tool', '--version', '4.2.0', '--part', $machine, '--part', $bsi, '--config', $cfg, '--out', $delivery)) -eq 0) 'assemble delivery SBOM'
+$reg = Join-Path $out 'registry'; Remove-Item -Recurse -Force $reg -ErrorAction SilentlyContinue
+Assert ((Run @('release', 'add', $delivery, '--registry', $reg, '--no-validate')) -eq 0) 'release add'
+Assert ((Run @('release', 'add', $delivery, '--registry', $reg, '--no-validate')) -ne 0) 'release add refuses to overwrite a version'
+Assert ((Run @('release', 'verify', '--registry', $reg)) -eq 0) 'release verify (integrity)'
+Assert ((Run @('monitor', '--registry', $reg, '--db', $db, '--csaf')) -eq 3) 'monitor flags new actively exploited vulnerability (exit 3)'
+Assert ((Run @('monitor', '--registry', $reg, '--db', $db)) -eq 0) 'second monitor run: nothing new'
+
+# signing (Windows: self-signed test certificate)
+if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+    $cert = New-SelfSignedCertificate -Subject 'CN=WinSbom Selftest' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -NotAfter (Get-Date).AddDays(2)
+    $pfx = Join-Path $out 'selftest.pfx'
+    $pw = ConvertTo-SecureString -String 'selftest' -Force -AsPlainText
+    Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $pw | Out-Null
+    Assert ((Run @('sign', $delivery, '--pfx', $pfx, '--password', 'selftest')) -eq 0) 'sign SBOM'
+    Assert ((Run @('verify', $delivery)) -eq 0) 'verify signature'
+    Add-Content $delivery ' '
+    Assert ((Run @('verify', $delivery)) -eq 2) 'tampered SBOM detected'
+    Remove-Item $cert.PSPath
+}
+Assert ((Run @('viewer', '--out', (Join-Path $out 'WinSbom-Viewer.html'))) -eq 0) 'viewer exported'
+
 Write-Host "`nSELFTEST PASSED"

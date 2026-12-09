@@ -1,4 +1,5 @@
 using WinSbom.Core.Collectors;
+using WinSbom.Core.Compliance;
 using WinSbom.Core.CycloneDx;
 using WinSbom.Core.Model;
 using WinSbom.Core.Reports;
@@ -6,39 +7,47 @@ using WinSbom.Core.Vuln;
 
 namespace WinSbom.Cli;
 
-public static class Program
+public static partial class Program
 {
     private const string Usage = """
-WinSbom - offline SBOM generator for Windows equipment PCs (incl. Beckhoff TwinCAT)
+WinSbom - offline SBOM generator for Windows equipment PCs (incl. Beckhoff TwinCAT) and C#/C++ source trees
+Output follows CycloneDX 1.6 and BSI TR-03183-2 (EU Cyber Resilience Act). Run 'WinSbomCli help <command>' for details.
 
-USAGE
-  WinSbomCli scan   [--out <file.cdx.json>] [--deep] [--path <dir>]... [--files none|pe|all]
-                    [--no-hash] [--no-signers] [--no-cpe] [--no-twincat] [--no-hotfixes]
-                    [--ms-drivers] [--system-appx] [--ms-app-files] [--csv] [--html] [--quiet]
-                    [--source <dir>]... [--source-only] [--source-version <v>]
-  WinSbomCli source <dir>... [--out <file.cdx.json>] [--version <v>] [--csv] [--html]
-                    Source-code SBOM for C#/.NET and C/C++ trees (same as scan --source-only)
-  WinSbomCli diff   <old.cdx.json> <new.cdx.json> [--format text|md|json] [--out <file>]
-  WinSbomCli check  <sbom.cdx.json> --db <vulndb.json.gz> [--triage <file>] [--min-confidence low|medium|high]
-                    [--csv <file>] [--html <file>] [--vex <file>] [--sbom-vex <file>] [--json <file>]
-                    [--fail-on critical|high|medium|low]
-  WinSbomCli vulndb download --cache <dir> [--from-year 2002] [--no-nvd] [--no-osv] [--no-kev] [--no-csaf] [--csaf-provider <url>]...
-  WinSbomCli vulndb build    --cache <dir> --out <vulndb.json.gz>
-  WinSbomCli vulndb update   --out <vulndb.json.gz> [--cache <dir>]      (download + build; needs internet)
-  WinSbomCli vulndb info     <vulndb.json.gz>
-  WinSbomCli triage <sbom.cdx.json> --id <CVE/GHSA> --component <name or key> --status open|affected|not-affected|false-positive|resolved
-                    [--justification code_not_present|requires_configuration|...] [--comment <text>] [--triage <file>]
-  WinSbomCli report <sbom.cdx.json> --html <file> [--db <vulndb.json.gz>] [--triage <file>]
-  WinSbomCli version
+SBOM
+  scan      Scan this machine (+ optional source trees)          scan --deep --product "Etch Tool" --version 4.2.0
+  source    SBOM of C#/.NET and C/C++ source trees               source D:\repo --version 4.2.0
+  assemble  Delivery SBOM of an equipment release from parts     assemble --product X --version 4.2.0 --part a.json --part b.json
+  enrich    Apply the BSI profile to an existing SBOM            enrich other-tool.cdx.json --out fixed.cdx.json
+  validate  Check an SBOM against BSI TR-03183-2                 validate sbom.cdx.json [--csv issues.csv]
+  diff      Compare two SBOMs                                    diff old.cdx.json new.cdx.json --format md
 
-Scan needs no network. Run from an elevated prompt for complete results.
-Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
+VULNERABILITIES
+  check     Match an SBOM against the offline database           check sbom.cdx.json --db vulndb.json.gz --csaf-vex vex.json --gate
+  triage    Record a verdict for a finding                       triage sbom.cdx.json --id CVE-.. --component X --status not-affected ...
+  vulndb    Build/inspect the offline database                   vulndb update --out vulndb.json.gz   (needs internet)
+                                                                 vulndb extract --db vulndb.json.gz --sbom a.cdx.json --out small.json.gz
+  report    HTML report                                          report sbom.cdx.json --db vulndb.json.gz --html report.html
+
+RELEASES (CRA retention + monitoring)
+  release   Archive one immutable SBOM per product version       release add sbom.cdx.json --registry \\share\sbom --support-end 2035-12-31
+  monitor   Re-check all supported releases, flag new exploited  monitor --registry \\share\sbom --db vulndb.json.gz
+  sign      Sign a file (SBOM/VEX/CSAF), detached .sig.json       sign sbom.cdx.json --pfx cert.pfx --password ****
+  verify    Verify a signature                                   verify sbom.cdx.json
+
+OTHER
+  config    Create/show winsbom.json (creator, product, suppliers, licences)   config init
+  viewer    Write the offline HTML viewer                        viewer --out WinSbom-Viewer.html
+  version
+
+Global options: --config <winsbom.json>  --profile bsi|basic (default: bsi)
+Exit codes: 0 ok, 1 error, 2 check threshold/gate failed or SBOM not conformant (validate), 3 monitor found new exploited vulnerabilities.
 """;
 
     public static int Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
-        if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Console.WriteLine(Usage); return args.Length == 0 ? 1 : 0; }
+        if (args.Length == 0 || args[0] is "-h" or "--help") { Console.WriteLine(Usage); return args.Length == 0 ? 1 : 0; }
+        if (args[0] == "help") { Console.WriteLine(args.Length > 1 ? HelpFor(args[1]) : Usage); return 0; }
         try
         {
             var a = new Args(args.Skip(1));
@@ -51,11 +60,23 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
                 "vulndb" => VulnDbCmd(a),
                 "report" => Report(a),
                 "triage" => Triage(a),
+                "validate" => Validate(a),
+                "enrich" => Enrich(a),
+                "assemble" => Assemble(a),
+                "release" => ReleaseCmd(a),
+                "monitor" => Monitor(a),
+                "sign" => Sign(a),
+                "verify" => Verify(a),
+                "config" => ConfigCmd(a),
+                "viewer" => Viewer(a),
                 "version" => Version(),
                 _ => Fail($"unknown command '{args[0]}'\n\n{Usage}"),
             };
         }
         catch (ArgumentException ex) { return Fail(ex.Message); }
+        catch (InvalidOperationException ex) { return Fail("ERROR: " + ex.Message); }
+        catch (FileNotFoundException ex) { return Fail("ERROR: file not found: " + (ex.FileName ?? ex.Message)); }
+        catch (InvalidDataException ex) { return Fail("ERROR: " + ex.Message); }
         catch (Exception ex)
         {
             Console.Error.WriteLine("ERROR: " + ex.Message);
@@ -79,6 +100,9 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
         var sources = a.Many("source");
         var sourceOnly = sourceCommand || a.Flag("source-only");
         var sourceVersion = a.Opt(sourceCommand ? "version" : "source-version");
+        var productName = a.Opt("product");
+        var productVersion = sourceCommand ? null : a.Opt("version");
+        var (cfg, profile) = LoadConfig(a);
         var opts = new ScanOptions
         {
             Deep = a.Flag("deep"),
@@ -109,6 +133,10 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
         var inv = new Scanner().Run(opts, quiet ? null : Console.WriteLine, ct: cts.Token);
+        if (productName != null) inv.Root.Name = productName;
+        if (productVersion != null) inv.Root.Version = productVersion;
+        if (sourceOnly && productName == null && cfg.Product.Name != null && sources.Count == 1) inv.Root.Name = cfg.Product.Name;
+        if (profile == "bsi") BsiProfile.Apply(inv, cfg, quiet ? null : Console.WriteLine);
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
         CycloneDxWriter.Write(inv, output);
@@ -122,6 +150,7 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
             Console.WriteLine($"{s.Name,-16} {s.Status,-8} {s.Components,10}  {s.Seconds,7:0.0}  {s.Message}");
         foreach (var s in inv.Collectors.Where(s => s.Status == "error"))
             Console.Error.WriteLine($"WARNING: collector {s.Name} failed: {s.Message}");
+        if (profile == "bsi") PrintCompliance(BsiValidator.Validate(inv), cfg);
         return 0;
     }
 
@@ -156,7 +185,13 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
         var minConf = Enum.Parse<Confidence>(a.Opt("min-confidence") ?? "low", true);
         var csv = a.Opt("csv"); var html = a.Opt("html"); var vex = a.Opt("vex"); var sbomVex = a.Opt("sbom-vex"); var json = a.Opt("json");
         var failOn = a.Opt("fail-on");
+        var csafVex = a.Opt("csaf-vex");
+        var csafAdvisory = a.Opt("csaf-advisory");
+        var gate = a.Flag("gate");
+        var (cfg, _) = LoadConfig(a);
         a.EnsureConsumed();
+        if (sbomVex != null)
+            Console.Error.WriteLine("NOTE: --sbom-vex embeds vulnerabilities in the SBOM. BSI TR-03183-2 requires vulnerability information in a separate document (use --vex or --csaf-vex).");
 
         var inv = CycloneDxReader.Read(sbom);
         Console.WriteLine($"Loading {dbPath} ...");
@@ -171,7 +206,7 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
         foreach (var f in findings.Take(60))
         {
             var t = triage.Get(f)?.Status ?? TriageStatus.Open;
-            Console.WriteLine($"  {f.Severity,-8} {f.Score?.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),4} {(f.Kev ? "KEV " : "    ")}{f.Id,-20} {Trunc(f.ComponentName, 40),-40} {f.ComponentVersion,-16} {f.Source}/{f.Confidence} [{t}]");
+            Console.WriteLine($"  {f.Severity,-8} {f.Score?.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),4} {(f.Kev && f.EuExploited ? "KEV+EU " : f.Kev ? "KEV    " : f.EuExploited ? "EUVD   " : "       ")}{f.Id,-20} {Trunc(f.ComponentName, 40),-40} {f.ComponentVersion,-16} {f.Source}/{f.Confidence} [{t}]");
         }
         if (findings.Count > 60) Console.WriteLine($"  ... {findings.Count - 60} more (use --csv/--html)");
 
@@ -186,6 +221,17 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
             Console.WriteLine("JSON written: " + json);
         }
 
+        if (csafVex != null) { CsafWriter.Write(csafVex, inv, findings, triage, cfg, new CsafWriter.Options { Category = "csaf_vex" }); Console.WriteLine("CSAF VEX written: " + csafVex); }
+        if (csafAdvisory != null) { CsafWriter.Write(csafAdvisory, inv, findings, triage, cfg, new CsafWriter.Options { Category = "csaf_security_advisory" }); Console.WriteLine("CSAF advisory written: " + csafAdvisory); }
+        if (findings.Any(f => f.EuExploited)) Console.WriteLine($"{findings.Count(f => f.EuExploited)} findings are marked exploited in ENISA EUVD.");
+        if (gate)
+        {
+            var g = WinSbom.Core.Release.ReleaseGate.Evaluate(findings, triage);
+            Console.WriteLine();
+            Console.WriteLine(g.Passed ? "RELEASE GATE: PASSED (no open, exploited or affected high/critical findings)" : $"RELEASE GATE: FAILED ({g.Reasons.Count} reasons)");
+            foreach (var r in g.Reasons.Take(50)) Console.WriteLine("  - " + r);
+            if (!g.Passed) return 2;
+        }
         if (failOn != null)
         {
             var threshold = failOn.ToLowerInvariant() switch { "critical" => 4, "high" => 3, "medium" => 2, "low" => 1, _ => throw new ArgumentException("--fail-on: critical|high|medium|low") };
@@ -225,6 +271,19 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
                 Console.WriteLine("Feeds in " + Path.GetFullPath(cache));
                 if (outFile == null) return 0;
                 return BuildDb(cache, outFile);
+            }
+            case "extract":
+            {
+                var dbPath = a.Opt("db") ?? throw new ArgumentException("--db <vulndb.json.gz> is required");
+                var sboms = a.Many("sbom");
+                var outFile = a.Opt("out") ?? "vulndb-extract.json.gz";
+                a.EnsureConsumed();
+                if (sboms.Count == 0) throw new ArgumentException("--sbom <file> (repeatable) is required");
+                var db = VulnDb.Load(dbPath);
+                var subset = db.Extract(sboms.Select(CycloneDxReader.Read));
+                subset.Save(outFile);
+                Console.WriteLine($"Extract written: {outFile} ({new FileInfo(outFile).Length / 1024.0:0} KB) – {subset.Describe()}");
+                return 0;
             }
             case "build":
             {

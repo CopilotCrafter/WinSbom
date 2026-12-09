@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WinSbom Viewer</title>
+<!--
+  WinSbom offline viewer – a single self-contained HTML file. No installation, no network access, no external scripts.
+  Open it in Edge/Chrome/Firefox, then drop in: a CycloneDX SBOM (.cdx.json), optionally a triage file (.triage.json),
+  a findings file (WinSbomCli check --json), the offline vulnerability database (vulndb.json.gz) and a second SBOM to diff.
+-->
+<style>
+:root{--fg:#1d2430;--muted:#5f6b7a;--line:#e3e7ec;--bg:#f7f8fa;--accent:#1f5fad;--crit:#8b1a1a;--high:#c2410c;--med:#b7791f;--low:#2f6f4f;--ok:#2f6f4f;--bad:#a61b1b}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;font:13px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--fg);display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:16px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--bg)}
+header h1{font-size:16px;margin:0}header .sub{color:var(--muted)}
+nav{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--line)}
+nav button{border:0;background:none;padding:9px 14px;cursor:pointer;font:inherit;color:var(--muted);border-bottom:2px solid transparent}
+nav button.active{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
+main{flex:1;overflow:auto;padding:14px 16px}
+section{display:none}section.active{display:block}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:24px;text-align:center;color:var(--muted);margin-bottom:14px}
+.drop.hover{border-color:var(--accent);background:#eef4fb}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 14px}.card{border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:140px}
+.card b{display:block;font-size:20px}.card span{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:5px 7px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--bg);position:sticky;top:0;cursor:pointer;user-select:none;z-index:1}tr.sel{background:#e8f0fb}tbody tr:hover{background:#f3f6fa}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+input[type=text],select,textarea{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px}
+button.b{font:inherit;padding:5px 12px;border:1px solid #c8d0da;border-radius:6px;background:#fff;cursor:pointer}button.b:hover{background:var(--bg)}
+button.p{background:var(--accent);color:#fff;border-color:var(--accent)}
+.split{display:grid;grid-template-columns:3fr 2fr;gap:14px;height:calc(100vh - 175px)}.split>div{overflow:auto}
+.muted{color:var(--muted)}.sev{font-weight:600}.CRITICAL{color:var(--crit)}.HIGH{color:var(--high)}.MEDIUM{color:var(--med)}.LOW{color:var(--low)}
+.kev{background:#000;color:#fff;border-radius:4px;padding:0 5px;font-size:11px;font-weight:600}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11px;color:var(--muted);min-width:38px;text-align:center;margin-right:6px}
+.tree ul{list-style:none;margin:0;padding-left:16px}.tree li{margin:1px 0}.tree .node{cursor:pointer;padding:1px 4px;border-radius:4px}.tree .node:hover{background:#f0f4f9}
+.tree .tw{display:inline-block;width:14px;color:var(--muted)}
+.okc{color:var(--ok);font-weight:600}.badc{color:var(--bad);font-weight:600}
+dl{display:grid;grid-template-columns:170px 1fr;gap:3px 10px;margin:0}dt{color:var(--muted)}dd{margin:0;word-break:break-all}
+.note{background:#fff8e6;border:1px solid #f1d08a;border-radius:8px;padding:8px 12px;margin-bottom:10px}
+.prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;width:220px;display:none}.prog div{height:100%;background:var(--accent);width:0}
+</style>
+</head>
+<body>
+<header>
+  <h1>WinSbom Viewer</h1>
+  <span class="sub" id="hdrInfo">offline · no data leaves this browser</span>
+  <span style="flex:1"></span>
+  <div class="prog" id="prog"><div></div></div>
+  <span class="muted" id="status"></span>
+</header>
+<nav id="nav">
+  <button data-tab="load" class="active">Files</button>
+  <button data-tab="overview">Overview</button>
+  <button data-tab="inventory">Inventory</button>
+  <button data-tab="compliance">Compliance (BSI)</button>
+  <button data-tab="vulns">Vulnerabilities</button>
+  <button data-tab="diff">Diff</button>
+</nav>
+<main>
+<!-- ================= FILES ================= -->
+<section id="load" class="active">
+  <div class="drop" id="drop">
+    <p><b>Drop files here</b> or <input type="file" id="files" multiple></p>
+    <p class="muted">SBOM (*.cdx.json / CycloneDX JSON) · triage (*.triage.json) · findings (WinSbomCli check --json) · vulnerability DB (vulndb.json.gz) · winsbom.json</p>
+  </div>
+  <table id="loaded"><thead><tr><th>Type</th><th>File</th><th>Details</th></tr></thead><tbody></tbody></table>
+  <div class="note" style="margin-top:14px">
+    <b>Without the WinSbom executables:</b> this page shows, validates and triages SBOMs that were created elsewhere (by WinSbom on the machine,
+    a CI job or another CycloneDX tool). Scanning a PC still needs <code>WinSbom.exe</code>/<code>WinSbomCli.exe</code> – they are
+    self-contained and need no .NET installation. The full vulnerability database can be large for a browser; for big databases use
+    <code>WinSbomCli vulndb extract --sbom … </code> or load the findings file from <code>WinSbomCli check --json</code>.
+  </div>
+</section>
+
+<!-- ================= OVERVIEW ================= -->
+<section id="overview"><div id="ovBody" class="muted">Load an SBOM first.</div></section>
+
+<!-- ================= INVENTORY ================= -->
+<section id="inventory">
+  <div class="toolbar">
+    <label><input type="radio" name="iv" value="tree" checked> Tree</label>
+    <label><input type="radio" name="iv" value="list"> List</label>
+    <input type="text" id="invSearch" placeholder="Search name, version, supplier, purl, path…" size="40">
+    <select id="invType"><option value="">All types</option></select>
+    <label><input type="checkbox" id="invBeckhoff"> Beckhoff</label>
+    <label><input type="checkbox" id="invPkg"> Packages (purl)</label>
+    <label><input type="checkbox" id="invUnsigned"> Unsigned executables</label>
+    <button class="b" id="invCsv">Export CSV</button>
+    <span class="muted" id="invCount"></span>
+  </div>
+  <div class="split">
+    <div id="invLeft"></div>
+    <div id="invDetail" class="muted">Select a component.</div>
+  </div>
+</section>
+
+<!-- ================= COMPLIANCE ================= -->
+<section id="compliance">
+  <div class="toolbar"><button class="b p" id="bsiRun">Validate against BSI TR-03183-2 v2.1.0</button><button class="b" id="bsiCsv">Export issues CSV</button></div>
+  <div id="bsiBody" class="muted">Load an SBOM and press Validate.</div>
+</section>
+
+<!-- ================= VULNERABILITIES ================= -->
+<section id="vulns">
+  <div class="toolbar">
+    <button class="b p" id="vMatch">Match with loaded database</button>
+    <select id="vSev"><option value="0">All severities</option><option value="1">≥ Low</option><option value="2">≥ Medium</option><option value="3">≥ High</option><option value="4">Critical</option></select>
+    <select id="vConf"><option value="0">Confidence ≥ Low</option><option value="1">≥ Medium</option><option value="2">High</option></select>
+    <label><input type="checkbox" id="vExp"> Exploited only</label>
+    <label><input type="checkbox" id="vHide"> Hide not affected / false positive / resolved</label>
+    <input type="text" id="vSearch" placeholder="Search…">
+    <button class="b" id="vSaveTriage">Save triage file</button>
+    <button class="b" id="vVex">Export CycloneDX VEX</button>
+    <button class="b" id="vCsv">Export CSV</button>
+    <button class="b" id="vGate">Release gate</button>
+  </div>
+  <div class="muted" id="vSummary">Load findings (WinSbomCli check --json) or a vulnerability database.</div>
+  <div class="split" style="margin-top:8px">
+    <div id="vTable"></div>
+    <div id="vDetail" class="muted">Select a finding.</div>
+  </div>
+</section>
+
+<!-- ================= DIFF ================= -->
+<section id="diff">
+  <div class="toolbar"><span>Old SBOM:</span><input type="file" id="diffOld" accept=".json"><span>New: the loaded SBOM</span>
+    <label><input type="checkbox" id="diffFiles" checked> hide file-level changes</label></div>
+  <div id="diffBody" class="muted">Choose an older SBOM to compare with.</div>
+</section>
+</main>
+
+<script>
+"use strict";
+// ============================================================ state
+const S = { sbom: null, sbomName: null, comps: [], byRef: new Map(), deps: new Map(), parents: new Map(), root: null,
+            triage: [], triageName: null, findings: [], db: null, matcher: null, sel: null, vsel: null, bsi: null };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const status = t => $("status").textContent = t;
+function progress(f) { const p = $("prog"); p.style.display = f == null ? "none" : "block"; p.firstElementChild.style.width = ((f || 0) * 100) + "%"; }
+function download(name, text, type = "application/json") {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const csvEsc = s => { s = String(s ?? ""); return /[;"\n\r,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+
+// ============================================================ tabs
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === b.dataset.tab));
+});
+const showTab = id => document.querySelector(`nav button[data-tab="${id}"]`).click();
+
+// ============================================================ loading
+const drop = $("drop");
+["dragenter", "dragover"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add("hover"); }));
+["dragleave", "drop"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove("hover"); }));
+drop.addEventListener("drop", ev => loadFiles(ev.dataTransfer.files));
+document.body.addEventListener("dragover", ev => ev.preventDefault());
+document.body.addEventListener("drop", ev => { ev.preventDefault(); if (ev.target.closest("#drop") == null) loadFiles(ev.dataTransfer.files); });
+$("files").onchange = e => loadFiles(e.target.files);
+
+async function readText(file) {
+  if (/\.gz$/i.test(file.name)) {
+    if (typeof DecompressionStream === "undefined") throw new Error("this browser cannot decompress .gz files – use a current Edge/Chrome/Firefox");
+    const stream = file.stream().pipeThrough(new DecompressionStream("gzip"));
+    return await new Response(stream).text();
+  }
+  return await file.text();
+}
+
+function addLoaded(type, name, details) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>${esc(type)}</td><td>${esc(name)}</td><td class="muted">${esc(details)}</td>`;
+  $("loaded").tBodies[0].appendChild(tr);
+}
+
+async function loadFiles(list) {
+  for (const f of list) {
+    try {
+      status("Reading " + f.name + "…"); progress(0.2);
+      const text = await readText(f);
+      progress(0.6);
+      const json = JSON.parse(text);
+      if (json.bomFormat === "CycloneDX" && Array.isArray(json.vulnerabilities) && !json.components) { addLoaded("VEX (ignored)", f.name, "load the SBOM; verdicts come from triage files"); }
+      else if (json.bomFormat === "CycloneDX") loadSbom(json, f.name);
+      else if (json.format && String(json.format).startsWith("winsbom-vulndb")) loadDb(json, f.name);
+      else if (Array.isArray(json) && json.length && "VulnId" in json[0]) loadTriage(json, f.name);
+      else if (Array.isArray(json) && json.length && "ComponentRef" in json[0]) loadFindings(json, f.name);
+      else if (Array.isArray(json) && json.length === 0) { addLoaded("empty list", f.name, "no entries"); }
+      else if (json.sbomCreator || json.product) { S.config = json; addLoaded("winsbom.json", f.name, "used for display only"); }
+      else addLoaded("unknown", f.name, "not recognised");
+    } catch (e) { addLoaded("error", f.name, e.message); }
+  }
+  progress(null); status("");
+}
+
+// ============================================================ SBOM model
+const P = (c, n) => (c.properties || []).find(p => p.name === n)?.value;
+const keyOf = c => P(c, "winsbom:key") || `${c.type}|${c.group || ""}|${c.name}`.toLowerCase();
+const supplierOf = c => c.manufacturer?.name || c.supplier?.name || c.publisher || c.author || "";
+const creatorContact = c => (c.manufacturer?.url || [])[0] || (c.manufacturer?.contact || []).map(x => x.email).find(Boolean) || (c.supplier?.url || [])[0];
+
+function flatten(list, out = []) { for (const c of list || []) { out.push(c); if (c.components) flatten(c.components, out); } return out; }
+
+function loadSbom(json, name) {
+  S.sbom = json; S.sbomName = name;
+  S.root = json.metadata?.component || { "bom-ref": "root", name: "(no metadata component)", type: "application" };
+  if (!S.root["bom-ref"]) S.root["bom-ref"] = "root";
+  S.comps = flatten(json.components);
+  S.comps.forEach((c, i) => { if (!c["bom-ref"]) c["bom-ref"] = "component-" + i; });
+  S.byRef = new Map([[S.root["bom-ref"], S.root], ...S.comps.map(c => [c["bom-ref"], c])]);
+  S.deps = new Map(); S.parents = new Map();
+  for (const d of json.dependencies || []) S.deps.set(d.ref, d.dependsOn || []);
+  if (!json.dependencies) S.deps.set(S.root["bom-ref"], S.comps.map(c => c["bom-ref"]));
+  for (const [from, tos] of S.deps) for (const t of tos) { if (!S.parents.has(t)) S.parents.set(t, []); S.parents.get(t).push(from); }
+  S.findings = []; S.bsi = null; S.sel = null;
+  addLoaded("SBOM", name, `${S.root.name} ${S.root.version || ""} · ${S.comps.length} components · CycloneDX ${json.specVersion}`);
+  $("hdrInfo").textContent = `${S.root.name} ${S.root.version || ""} · ${S.comps.length} components · ${name}`;
+  const types = [...new Set(S.comps.map(c => c.type))].sort();
+  $("invType").innerHTML = `<option value="">All types</option>` + types.map(t => `<option>${esc(t)}</option>`).join("");
+  renderOverview(); renderInventory();
+  if (S.db) runMatch();
+  showTab("overview");
+}
+
+function loadTriage(json, name) { S.triage = json; S.triageName = name; addLoaded("triage", name, json.length + " verdicts"); renderVulns(); }
+function loadFindings(json, name) { S.findings = json; addLoaded("findings", name, json.length + " findings"); renderVulns(); }
+function loadDb(json, name) {
+  S.db = json; S.matcher = null;
+  const n = k => Object.keys(json[k] || {}).length;
+  addLoaded("vulnerability DB", name, `created ${String(json.created).slice(0, 10)} · ${n("cves")} CVEs · ${n("cpe")} CPE products · ${n("osv")} packages · ${(json.csaf || []).length} vendor advisories`);
+  if (S.sbom) runMatch();
+}
+
+// ============================================================ overview
+function renderOverview() {
+  const md = S.sbom.metadata || {}, r = S.root;
+  const cnt = t => S.comps.filter(c => c.type === t).length;
+  const lic = S.comps.filter(c => (c.licenses || []).length).length;
+  const status = (md.properties || []).filter(p => p.name === "winsbom:collector-status").map(p => p.value.split("|"));
+  const os = S.comps.find(c => c.type === "operating-system");
+  const tc = S.comps.find(c => P(c, "winsbom:key") === "twincat|twincat3");
+  const creator = md.manufacturer ? `${md.manufacturer.name || ""} ${(md.manufacturer.contact || []).map(c => c.email).join(" ")} ${(md.manufacturer.url || []).join(" ")}` : "(not set)";
+  $("ovBody").className = "";
+  $("ovBody").innerHTML = `
+    <h2 style="margin:0 0 4px">${esc(r.name)} ${esc(r.version || "")}</h2>
+    <div class="muted">${esc(r.description || "")}</div>
+    <div class="cards">
+      <div class="card"><b>${S.comps.length}</b><span>components</span></div>
+      <div class="card"><b>${cnt("application")}</b><span>applications</span></div>
+      <div class="card"><b>${cnt("library")}</b><span>libraries</span></div>
+      <div class="card"><b>${cnt("framework")}</b><span>frameworks</span></div>
+      <div class="card"><b>${cnt("device-driver")}</b><span>drivers</span></div>
+      <div class="card"><b>${S.comps.filter(c => c.purl).length}</b><span>packages (purl)</span></div>
+      <div class="card"><b>${lic}</b><span>with licence</span></div>
+      ${os ? `<div class="card"><b style="font-size:14px">${esc(os.name)}</b><span>${esc(os.version)}</span></div>` : ""}
+      ${tc ? `<div class="card"><b style="font-size:14px">TwinCAT ${esc(tc.version || "?")}</b><span>Beckhoff</span></div>` : ""}
+    </div>
+    <dl>
+      <dt>Serial number</dt><dd>${esc(S.sbom.serialNumber)}</dd>
+      <dt>Created</dt><dd>${esc(md.timestamp)}</dd>
+      <dt>Lifecycle</dt><dd>${esc((md.lifecycles || []).map(l => l.phase).join(", "))}</dd>
+      <dt>Tool</dt><dd>${esc((md.tools?.components || md.tools || []).map?.(t => `${t.name} ${t.version || ""}`).join(", "))}</dd>
+      <dt>SBOM creator</dt><dd>${esc(creator)}</dd>
+      <dt>Profile</dt><dd>${esc((md.properties || []).find(p => p.name === "winsbom:profile")?.value || "-")}</dd>
+      <dt>Product creator</dt><dd>${esc(supplierOf(r))} ${esc(creatorContact(r) || "")}</dd>
+      <dt>security.txt</dt><dd>${esc((r.externalReferences || []).find(e => e.type === "rfc-9116")?.url || "-")}</dd>
+      <dt>Support end</dt><dd>${esc(P(r, "winsbom:support-end") || "-")}</dd>
+    </dl>
+    ${status.length ? `<h3>Scan collectors</h3><table><thead><tr><th>Collector</th><th>Status</th><th>Components</th><th>Seconds</th><th>Message</th></tr></thead><tbody>
+      ${status.map(s => `<tr><td>${esc(s[0])}</td><td>${esc(s[1])}</td><td>${esc(s[2])}</td><td>${esc(s[3])}</td><td>${esc(s.slice(4).join("|"))}</td></tr>`).join("")}</tbody></table>` : ""}`;
+}
+
+// ============================================================ inventory
+["invSearch", "invType", "invBeckhoff", "invPkg", "invUnsigned"].forEach(id => $(id).addEventListener("input", renderInventory));
+document.querySelectorAll('input[name=iv]').forEach(r => r.onchange = renderInventory);
+const isBeckhoff = c => P(c, "winsbom:vendor-family") === "beckhoff" || /beckhoff/i.test(supplierOf(c)) || /beckhoff/i.test(c.group || "");
+
+function filtered() {
+  const q = $("invSearch").value.trim().toLowerCase(), t = $("invType").value;
+  return S.comps.filter(c =>
+    (!q || [c.name, c.version, c.group, supplierOf(c), c.purl, P(c, "winsbom:path")].some(v => String(v || "").toLowerCase().includes(q))) &&
+    (!t || c.type === t) && (!$("invBeckhoff").checked || isBeckhoff(c)) && (!$("invPkg").checked || c.purl) &&
+    (!$("invUnsigned").checked || P(c, "winsbom:signed") === "false"));
+}
+
+function renderInventory() {
+  if (!S.sbom) return;
+  const list = filtered();
+  const asList = document.querySelector('input[name=iv]:checked').value === "list" || $("invSearch").value || $("invType").value ||
+    $("invBeckhoff").checked || $("invPkg").checked || $("invUnsigned").checked;
+  $("invCount").textContent = `${list.length} of ${S.comps.length}`;
+  const left = $("invLeft");
+  if (asList) {
+    left.innerHTML = `<table><thead><tr><th>Type</th><th>Name</th><th>Version</th><th>Supplier</th><th>Identifier</th></tr></thead><tbody>${
+      list.slice(0, 5000).map(c => `<tr data-ref="${esc(c["bom-ref"])}"><td>${esc(c.type)}</td><td>${esc((c.group ? c.group + "/" : "") + c.name)}</td><td>${esc(c.version)}</td><td>${esc(supplierOf(c))}</td><td class="muted">${esc(c.purl || c.cpe || "")}</td></tr>`).join("")}</tbody></table>`;
+    left.querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => { left.querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel")); tr.classList.add("sel"); showComponent(tr.dataset.ref); });
+  } else {
+    left.innerHTML = `<div class="tree"><ul>${node(S.root["bom-ref"], new Set(), true)}</ul></div>`;
+    left.querySelectorAll(".node").forEach(n => n.onclick = ev => toggle(ev, n));
+  }
+}
+const label = t => ({ "operating-system": "OS", framework: "FW", application: "APP", library: "LIB", "device-driver": "DRV", device: "PC", firmware: "BOOT" }[t] || "FILE");
+function node(ref, anc, open) {
+  const c = S.byRef.get(ref); if (!c) return "";
+  const kids = S.deps.get(ref) || [];
+  const can = kids.length && !anc.has(ref);
+  return `<li data-ref="${esc(ref)}" data-loaded="${open ? 1 : 0}"><span class="node" data-ref="${esc(ref)}"><span class="tw">${can ? (open ? "▾" : "▸") : ""}</span><span class="tag">${label(c.type)}</span>${esc((c.group ? c.group + "/" : "") + c.name)} <span class="muted">${esc(c.version || "")}${kids.length ? " (" + kids.length + ")" : ""}</span></span>${
+    open && can ? `<ul>${kids.map(k => node(k, new Set([...anc, ref]), false)).join("")}</ul>` : ""}</li>`;
+}
+function toggle(ev, n) {
+  ev.stopPropagation();
+  const li = n.parentElement, ref = n.dataset.ref;
+  showComponent(ref);
+  document.querySelectorAll(".tree .node").forEach(x => x.style.background = ""); n.style.background = "#e8f0fb";
+  const kids = S.deps.get(ref) || []; if (!kids.length) return;
+  const anc = new Set(); let p = li.parentElement.closest("li"); while (p) { anc.add(p.dataset.ref); p = p.parentElement.closest("li"); }
+  if (anc.has(ref)) return;
+  const ul = li.querySelector(":scope > ul");
+  if (ul) { ul.remove(); n.querySelector(".tw").textContent = "▸"; return; }
+  const nu = document.createElement("ul");
+  nu.innerHTML = kids.map(k => node(k, new Set([...anc, ref]), false)).join("");
+  li.appendChild(nu); n.querySelector(".tw").textContent = "▾";
+  nu.querySelectorAll(".node").forEach(x => x.onclick = e => toggle(e, x));
+}
+function showComponent(ref) {
+  const c = S.byRef.get(ref); if (!c) return; S.sel = ref;
+  const rows = [["bom-ref", c["bom-ref"]], ["type", c.type], ["name", c.name], ["version", c.version], ["group", c.group], ["creator", supplierOf(c)],
+    ["creator contact", creatorContact(c)], ["description", c.description], ["purl", c.purl], ["cpe", c.cpe],
+    ...(c.hashes || []).map(h => [h.alg, h.content]),
+    ...(c.licenses || []).map(l => [`licence (${l.license?.acknowledgement || l.acknowledgement || "?"})`, l.license?.id || l.license?.name || l.expression]),
+    ...(c.externalReferences || []).map(e => [`ref: ${e.type}`, e.url + (e.hashes?.length ? `  [${e.hashes.map(h => h.alg).join(",")}]` : "")]),
+    ...(c.properties || []).map(p => [p.name.replace("winsbom:", ""), p.value]),
+    ...(S.parents.get(ref) || []).map(p => ["used by", `${S.byRef.get(p)?.name || p} ${S.byRef.get(p)?.version || ""}`]),
+    ["depends on", (S.deps.get(ref) || []).length],
+    ...S.findings.filter(f => f.ComponentRef === ref).map(f => ["vulnerability", `${f.Id} ${f.Severity} (${f.Source}/${f.Confidence})`])];
+  $("invDetail").className = "";
+  $("invDetail").innerHTML = `<h3 style="margin:0">${esc((c.group ? c.group + "/" : "") + c.name)} ${esc(c.version || "")}</h3><div class="muted">${esc(c.type)} · ${esc(supplierOf(c))}</div><br>
+    <dl>${rows.filter(r => r[1] !== undefined && r[1] !== null && r[1] !== "").map(r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("")}</dl>`;
+}
+$("invCsv").onclick = () => {
+  const lines = ["Type;Group;Name;Version;Supplier;Purl;Cpe;Licences;Path;BomRef"];
+  for (const c of filtered()) lines.push([c.type, c.group, c.name, c.version, supplierOf(c), c.purl, c.cpe,
+    (c.licenses || []).map(l => l.license?.id || l.license?.name || l.expression).join(" "), P(c, "winsbom:path"), c["bom-ref"]].map(csvEsc).join(";"));
+  download((S.sbomName || "sbom").replace(/\.json$/i, "") + ".components.csv", "﻿" + lines.join("\n"), "text/csv");
+};
+
+// ============================================================ BSI TR-03183-2 validation (same rules as WinSbomCli validate)
+const SPDX = new Set("0BSD AFL-3.0 AGPL-3.0-only AGPL-3.0-or-later Apache-1.1 Apache-2.0 APSL-2.0 Artistic-2.0 BlueOak-1.0.0 BSD-1-Clause BSD-2-Clause BSD-2-Clause-Patent BSD-3-Clause BSD-3-Clause-Clear BSD-4-Clause BSL-1.0 bzip2-1.0.6 CAL-1.0 CC-BY-3.0 CC-BY-4.0 CC-BY-SA-3.0 CC-BY-SA-4.0 CC0-1.0 CDDL-1.0 CDDL-1.1 CECILL-2.1 CPL-1.0 curl ECL-2.0 EPL-1.0 EPL-2.0 EUPL-1.1 EUPL-1.2 FTL GFDL-1.3-only GFDL-1.3-or-later GPL-1.0-only GPL-1.0-or-later GPL-2.0-only GPL-2.0-or-later GPL-3.0-only GPL-3.0-or-later HPND ICU IJG Info-ZIP IPL-1.0 ISC JSON LGPL-2.0-only LGPL-2.0-or-later LGPL-2.1-only LGPL-2.1-or-later LGPL-3.0-only LGPL-3.0-or-later Libpng libpng-2.0 libtiff LPL-1.02 MIT MIT-0 MIT-CMU MPL-1.1 MPL-2.0 MPL-2.0-no-copyleft-exception MS-PL MS-RL MulanPSL-2.0 NCSA OFL-1.1 OpenSSL OSL-3.0 PHP-3.01 PostgreSQL PSF-2.0 Python-2.0 Python-2.0.1 Qhull Ruby SGI-B-2.0 SSLeay-standalone SMLNJ Sleepycat TCL Unicode-3.0 Unicode-DFS-2016 Unlicense UPL-1.0 Vim W3C WTFPL X11 XFree86-1.1 Zlib zlib-acknowledgement ZPL-2.1 blessing Beerware Hippocratic-2.1".split(" ").map(s => s.toLowerCase()));
+const EXC = new Set("classpath-exception-2.0 llvm-exception gcc-exception-3.1 openssl-exception qt-lgpl-exception-1.1 qt-gpl-exception-1.0 bootloader-exception autoconf-exception-3.0 bison-exception-2.2 font-exception-2.0".split(" "));
+function validExpr(s) {
+  const t = String(s).match(/\(|\)|[A-Za-z0-9.+\-:]+/g) || []; if (!t.length) return false;
+  let operand = true, depth = 0;
+  for (let i = 0; i < t.length; i++) {
+    const x = t[i], u = x.toUpperCase();
+    if (x === "(") { if (!operand) return false; depth++; continue; }
+    if (x === ")") { if (operand) return false; if (--depth < 0) return false; continue; }
+    if (u === "AND" || u === "OR") { if (operand) return false; operand = true; continue; }
+    if (u === "WITH") { if (operand || !EXC.has((t[i + 1] || "").toLowerCase())) return false; i++; continue; }
+    if (!operand) return false;
+    const id = x.replace(/\+$/, "");
+    if (!SPDX.has(id.toLowerCase()) && !/^LicenseRef-/i.test(id)) return false;
+    operand = false;
+  }
+  return !operand && depth === 0;
+}
+function validateBsi() {
+  const issues = [], md = S.sbom.metadata || {};
+  const sb = (lvl, f, m) => issues.push({ lvl, f, m });
+  if (S.sbom.specVersion && verCmp(S.sbom.specVersion, "1.6") < 0) sb("Required", "Format", `CycloneDX ${S.sbom.specVersion}; BSI requires 1.6+`);
+  const cr = md.manufacturer;
+  if (!cr || (!(cr.url || []).length && !(cr.contact || []).some(c => c.email))) sb("Required", "Creator of the SBOM", "no e-mail or URL");
+  if (!md.timestamp) sb("Required", "Timestamp", "missing");
+  if ((S.sbom.vulnerabilities || []).length) sb("Required", "No vulnerability information", "SBOM contains vulnerabilities (BSI: separate document, CSAF/VEX)");
+  if (!S.root.version) sb("Required", "Product version", "primary component has no version");
+  const inDeps = new Set([...S.deps.keys()]);
+  const incomplete = new Set((S.sbom.compositions || []).filter(c => c.aggregate === "incomplete").flatMap(c => c.assemblies || []));
+  for (const c of [S.root, ...S.comps]) {
+    const isRoot = c === S.root;
+    const add = (lvl, f, m) => issues.push({ lvl, f, m, c });
+    const contact = creatorContact(c);
+    if (!contact) add("Required", "Component creator", supplierOf(c) ? `'${supplierOf(c)}' has no e-mail/URL` : "unknown creator");
+    if (!c.name) add("Required", "Component name", "missing");
+    if (!c.version) add("Required", "Component version", "missing");
+    if (!isRoot && !P(c, "bsi:component:filename")) add("Required", "Filename of the component", "missing");
+    if (S.sbom.dependencies && !inDeps.has(c["bom-ref"])) add("Required", "Dependencies", "not in the dependency graph");
+    const lic = c.licenses || [];
+    const ack = l => l.license?.acknowledgement || l.acknowledgement;
+    const val = l => l.license?.id || l.license?.name || l.expression;
+    if (!isRoot && !lic.some(l => ack(l) === "concluded")) add("Required", "Distribution licences", "missing (acknowledgement=concluded)");
+    for (const l of lic) { const v = val(l); if (v && !/^LicenseRef-/.test(v) && !validExpr(v)) add("Required", "Licence identifier", `'${v}' is not SPDX`); }
+    const has512 = (c.hashes || []).some(h => h.alg === "SHA-512") || (c.externalReferences || []).some(e => e.type === "distribution" && (e.hashes || []).some(h => h.alg === "SHA-512"));
+    if (!isRoot && !has512) add("Required", "Hash value of the deployable component", "no SHA-512");
+    for (const p of ["executable", "archive", "structured"]) {
+      const n = (c.properties || []).filter(x => x.name === "bsi:component:" + p).length;
+      if (n !== 1) add("Required", p + " property", n ? "must appear exactly once" : "missing");
+    }
+    if (!isRoot && !c.purl && !c.cpe) add("Additional", "Other unique identifiers", "no purl / CPE");
+    if (!isRoot && !lic.some(l => ack(l) === "declared")) add("Additional", "Original licences", "missing");
+    if (!isRoot && !(c.externalReferences || []).some(e => e.type === "distribution")) add("Additional", "URI of the deployable form", "missing");
+    if (c.purl && !(c.externalReferences || []).some(e => e.type === "source-distribution" || e.type === "vcs")) add("Additional", "Source code URI", "missing");
+    if (isRoot && !(c.externalReferences || []).some(e => e.type === "rfc-9116")) add("Optional", "URL of the security.txt", "missing");
+    if (incomplete.has(c["bom-ref"])) add("Info", "Completeness", "marked incomplete");
+  }
+  return issues;
+}
+$("bsiRun").onclick = () => {
+  if (!S.sbom) return alert("Load an SBOM first.");
+  const issues = S.bsi = validateBsi();
+  const req = issues.filter(i => i.lvl === "Required").length, n = S.comps.length;
+  const groups = {};
+  for (const i of issues.filter(i => i.c)) { const k = i.lvl + "|" + i.f; groups[k] = (groups[k] || 0) + 1; }
+  const order = { Required: 0, Additional: 1, Optional: 2, Info: 3 };
+  const rows = Object.entries(groups).map(([k, v]) => [...k.split("|"), v]).sort((a, b) => order[a[0]] - order[b[0]] || b[2] - a[2]);
+  $("bsiBody").className = "";
+  $("bsiBody").innerHTML = `<h3 class="${req ? "badc" : "okc"}">BSI TR-03183-2 v2.1.0: ${req ? "NOT CONFORMANT" : "CONFORMANT"} – ${n} components, ${req} required-field findings</h3>
+    ${issues.filter(i => !i.c).map(i => `<div>• <b>${esc(i.lvl)}</b> SBOM: ${esc(i.f)} – ${esc(i.m)}</div>`).join("")}
+    <table style="margin:10px 0 18px"><thead><tr><th>Level</th><th>Field</th><th>Components missing it</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${r[0]}</td><td>${esc(r[1])}</td><td>${r[2]} (${Math.round(100 * r[2] / Math.max(1, n))}%)</td></tr>`).join("")}</tbody></table>
+    <table><thead><tr><th>Level</th><th>Field</th><th>Component</th><th>Version</th><th>Message</th></tr></thead><tbody>
+    ${issues.filter(i => i.c && i.lvl !== "Info").slice(0, 3000).map(i => `<tr><td>${i.lvl}</td><td>${esc(i.f)}</td><td>${esc(i.c.name)}</td><td>${esc(i.c.version)}</td><td>${esc(i.m)}</td></tr>`).join("")}</tbody></table>`;
+};
+$("bsiCsv").onclick = () => {
+  if (!S.bsi) $("bsiRun").click();
+  const lines = ["Level;Field;Component;Version;Message;BomRef", ...S.bsi.map(i => [i.lvl, i.f, i.c?.name, i.c?.version, i.m, i.c?.["bom-ref"]].map(csvEsc).join(";"))];
+  download((S.sbomName || "sbom").replace(/\.json$/i, "") + ".bsi-issues.csv", "﻿" + lines.join("\n"), "text/csv");
+};
+
+// ============================================================ version comparison (port of WinSbom VersionComparer)
+const PRE = ["alpha", "a", "beta", "b", "rc", "cr", "pre", "preview", "dev", "snapshot", "m", "milestone"];
+function vClean(v) { v = String(v).trim(); if (/^v/i.test(v)) v = v.slice(1); const sp = v.indexOf(" "); if (sp > 0 && /^\d/.test(v)) v = v.slice(0, sp); v = v.replace(/,/g, "."); const p = v.indexOf("+"); if (p > 0) v = v.slice(0, p); return v; }
+function vSplit(v) {
+  const d = v.indexOf("-"); if (d > 0) return [v.slice(0, d), v.slice(d + 1)];
+  if (/^\d+(\.\d+)*[a-zA-Z]$/.test(v)) return [v, null];
+  const m = v.match(new RegExp("^([\\d.]+)[._]?(" + PRE.join("|") + ")(.*)$", "i"));
+  return m ? [m[1].replace(/\.$/, ""), m[2] + m[3]] : [v, null];
+}
+const tok = s => s.match(/\d+|[A-Za-z]+/g) || [];
+const isNum = s => /^\d/.test(s);
+function numCmp(a, b) { a = a.replace(/^0+/, ""); b = b.replace(/^0+/, ""); return a.length !== b.length ? Math.sign(a.length - b.length) : (a < b ? -1 : a > b ? 1 : 0); }
+function tokCmp(a, b) {
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    if (i >= a.length && !isNum(b[i])) return -1;
+    if (i >= b.length && !isNum(a[i])) return 1;
+    const x = i < a.length ? a[i] : "0", y = i < b.length ? b[i] : "0";
+    const nx = isNum(x), ny = isNum(y);
+    const c = nx && ny ? numCmp(x, y) : nx ? 1 : ny ? -1 : x.toLowerCase().localeCompare(y.toLowerCase());
+    if (c) return c;
+  }
+  return 0;
+}
+function verCmp(x, y) {
+  if (x === y) return 0; if (x == null) return -1; if (y == null) return 1;
+  const [xm, xp] = vSplit(vClean(x)), [ym, yp] = vSplit(vClean(y));
+  const c = tokCmp(tok(xm), tok(ym)); if (c) return c;
+  if (xp == null && yp == null) return 0; if (xp == null) return 1; if (yp == null) return -1;
+  return tokCmp(tok(xp), tok(yp));
+}
+
+// ============================================================ in-browser matching (port of WinSbom VulnMatcher)
+function cpeParse(s) {
+  if (!s || !s.startsWith("cpe:2.3:")) return null;
+  const parts = []; let cur = "";
+  for (let i = 0; i < s.length; i++) { const ch = s[i]; if (ch === "\\" && i + 1 < s.length) { cur += ch + s[++i]; continue; } if (ch === ":") { parts.push(cur); cur = ""; continue; } cur += ch; }
+  parts.push(cur); return parts.length >= 13 ? parts : null;
+}
+const unesc = s => s.replace(/\\(.)/g, "$1");
+const loose = s => unesc(s).toLowerCase().replace(/[^a-z0-9+]/g, "");
+function purlParse(p) {
+  if (!p || !p.startsWith("pkg:")) return null;
+  let s = p.slice(4).split(/[?#]/)[0]; const sl = s.indexOf("/"); if (sl < 0) return null;
+  const type = s.slice(0, sl).toLowerCase(); let rest = s.slice(sl + 1), version = null;
+  const at = rest.lastIndexOf("@"); if (at > 0) { version = decodeURIComponent(rest.slice(at + 1)); rest = rest.slice(0, at); }
+  const segs = rest.split("/").map(decodeURIComponent); return { type, ns: segs.length > 1 ? segs.slice(0, -1).join("/") : null, name: segs[segs.length - 1], version };
+}
+const pypiNorm = n => n.toLowerCase().replace(/[-_.]+/g, "-");
+function osvKey(eco, name) { eco = eco.toLowerCase(); return eco === "pypi" ? "pypi:" + pypiNorm(name) : ["nuget", "npm", "maven"].includes(eco) ? eco + ":" + name.toLowerCase() : null; }
+function sevFromScore(s) { return s == null ? "UNKNOWN" : s >= 9 ? "CRITICAL" : s >= 7 ? "HIGH" : s >= 4 ? "MEDIUM" : s > 0 ? "LOW" : "NONE"; }
+const sevRank = s => ({ CRITICAL: 4, HIGH: 3, MEDIUM: 2, MODERATE: 2, LOW: 1 }[String(s || "").toUpperCase()] || 0);
+const CONF = ["Low", "Medium", "High"];
+
+function runMatch() {
+  if (!S.db || !S.sbom) return;
+  status("Matching…");
+  const db = S.db, out = new Map();
+  if (!S.matcher) { const idx = new Map(); for (const k of Object.keys(db.cpe || {})) { const p = loose(k.slice(k.indexOf(":") + 1)); if (p.length < 3) continue; if (!idx.has(p)) idx.set(p, []); idx.get(p).push(k); } S.matcher = idx; }
+  const add = f => {
+    for (const id of [f.Id, ...f.Aliases]) { const i = db.cves?.[id]; if (!i) continue;
+      if (i.s != null && (f.Source.startsWith("NVD") || f.Score == null)) { f.Score = i.s; f.Severity = i.sev; f.Vector = i.v; }
+      f.Summary ??= i.d; f.Published ??= i.p; if (i.kev) { f.Kev = true; f.KevDateAdded = i.kevd; } if (i.euk) f.EuExploited = true; if (i.euvd) f.EuvdId = i.euvd; f.Epss ??= i.epss; }
+    f.Severity ??= f.Score != null ? sevFromScore(f.Score) : "UNKNOWN"; f.Exploited = !!(f.Kev || f.EuExploited); f.SeverityRank = sevRank(f.Severity);
+    f.Url ??= f.Id.startsWith("CVE-") ? "https://nvd.nist.gov/vuln/detail/" + f.Id : null;
+    const k = f.ComponentRef + "|" + f.Id, ex = out.get(k);
+    if (!ex || CONF.indexOf(f.Confidence) > CONF.indexOf(ex.Confidence)) out.set(k, f);
+  };
+  const mk = (c, id, src, conf) => ({ Id: id, Aliases: [], ComponentRef: c["bom-ref"], ComponentKey: keyOf(c), ComponentName: c.group && !c.name.includes(c.group) ? c.group + "/" + c.name : c.name, ComponentVersion: c.version, Source: src, Confidence: conf });
+  for (const c of S.comps) {
+    if (!c.version) continue;
+    // OSV
+    const pu = purlParse(c.purl);
+    if (pu) {
+      const key = pu.type === "maven" ? (pu.ns ? osvKey("maven", pu.ns + ":" + pu.name) : null) : pu.type === "npm" ? osvKey("npm", pu.ns ? pu.ns + "/" + pu.name : pu.name) : osvKey(pu.type, pu.name);
+      const ver = pu.version || c.version;
+      for (const r of (key && db.osv?.[key]) || []) {
+        let hit = (r.vs || []).some(v => verCmp(v, ver) === 0), fix = null;
+        if (!hit) for (const [i0, fx, la] of r.r || []) {
+          if (i0 && i0 !== "0" && verCmp(ver, i0) < 0) continue; if (fx && verCmp(ver, fx) >= 0) continue; if (la && verCmp(ver, la) > 0) continue; hit = true; fix = fx; break;
+        }
+        if (!hit) continue;
+        const cve = (r.a || []).find(a => /^CVE-/i.test(a));
+        const f = mk(c, cve || r.id, "OSV", "High"); f.Aliases = [...new Set([...(r.a || []), r.id])].filter(a => a !== f.Id);
+        Object.assign(f, { Score: r.s, Severity: r.sev, Vector: r.v, Summary: r.d, FixedVersion: fix, MatchDetail: c.purl, Url: r.id.startsWith("GHSA") ? "https://github.com/advisories/" + r.id : "https://osv.dev/vulnerability/" + r.id });
+        add(f);
+      }
+    }
+    // NVD CPE
+    const cp = cpeParse(c.cpe);
+    if (cp) {
+      const src = P(c, "winsbom:cpe-source"), strong = src === "derived" || src === "mapped";
+      const vendor = unesc(cp[3]).toLowerCase(), product = unesc(cp[4]).toLowerCase(), hw = cp[11];
+      const version = cp[5] !== "*" && cp[5] !== "-" ? unesc(cp[5]) : c.version;
+      const cands = [];
+      if (db.cpe?.[vendor + ":" + product]) cands.push([vendor + ":" + product, strong ? "High" : "Medium"]);
+      else if (!strong) { const sl = loose(supplierOf(c) + " " + c.name); for (const k of S.matcher.get(loose(product)) || []) { const v = loose(k.slice(0, k.indexOf(":"))); if (v.length >= 3 && sl.includes(v)) cands.push([k, "Low"]); } }
+      for (const [k, conf] of cands) for (const r of db.cpe[k]) {
+        if (r.hw && hw !== "*" && hw !== "-" && r.hw.toLowerCase() !== hw.toLowerCase()) continue;
+        let hit, unb = false;
+        if (r.ver != null) hit = verCmp(r.ver, version) === 0;
+        else if (!r.si && !r.se && !r.ei && !r.ee) { hit = true; unb = true; }
+        else hit = !(r.si && verCmp(version, r.si) < 0) && !(r.se && verCmp(version, r.se) <= 0) && !(r.ei && verCmp(version, r.ei) > 0) && !(r.ee && verCmp(version, r.ee) >= 0);
+        if (!hit) continue;
+        const f = mk(c, r.c, "NVD-CPE", unb ? "Low" : conf); f.FixedVersion = r.ee || null; f.MatchDetail = "cpe " + k + (r.ee ? " <" + r.ee : ""); add(f);
+      }
+    }
+  }
+  S.findings = [...out.values()].sort((a, b) => (b.Exploited - a.Exploited) || (b.SeverityRank - a.SeverityRank) || ((b.Score || 0) - (a.Score || 0)));
+  status(""); renderVulns(); renderOverview();
+}
+$("vMatch").onclick = () => { if (!S.db) return alert("Load vulndb.json.gz first (Files tab)."); if (!S.sbom) return alert("Load an SBOM first."); runMatch(); };
+
+// ============================================================ triage + vulnerability table
+const STATUSES = ["Open", "Affected", "NotAffected", "FalsePositive", "Resolved"];
+const JUST = ["", "code_not_present", "code_not_reachable", "requires_configuration", "requires_dependency", "requires_environment", "protected_by_compiler", "protected_at_runtime", "protected_at_perimeter", "protected_by_mitigating_control"];
+const tKey = (id, key) => id + "||" + key.toLowerCase();
+function verdict(f) {
+  return S.triage.find(t => t.VulnId === f.Id && String(t.ComponentKey).toLowerCase() === String(f.ComponentKey).toLowerCase())
+      || S.triage.find(t => (f.Aliases || []).includes(t.VulnId) && String(t.ComponentKey).toLowerCase() === String(f.ComponentKey).toLowerCase());
+}
+["vSev", "vConf", "vExp", "vHide", "vSearch"].forEach(id => $(id).addEventListener("input", renderVulns));
+function visibleFindings() {
+  const sev = +$("vSev").value, conf = +$("vConf").value, q = $("vSearch").value.trim().toLowerCase();
+  return S.findings.filter(f => {
+    const st = verdict(f)?.Status || "Open";
+    return (f.SeverityRank ?? sevRank(f.Severity)) >= sev && CONF.indexOf(f.Confidence) >= conf && (!$("vExp").checked || f.Exploited || f.Kev || f.EuExploited)
+      && !($("vHide").checked && ["NotAffected", "FalsePositive", "Resolved"].includes(st))
+      && (!q || [f.Id, f.ComponentName, ...(f.Aliases || []), f.Summary].some(v => String(v || "").toLowerCase().includes(q)));
+  });
+}
+function renderVulns() {
+  const list = visibleFindings(), all = S.findings;
+  const c = r => all.filter(f => (f.SeverityRank ?? sevRank(f.Severity)) === r).length;
+  $("vSummary").textContent = all.length ? `${all.length} findings (${new Set(all.map(f => f.Id)).size} distinct) · critical ${c(4)} · high ${c(3)} · medium ${c(2)} · low ${c(1)} · exploited ${all.filter(f => f.Exploited || f.Kev || f.EuExploited).length} · open ${all.filter(f => (verdict(f)?.Status || "Open") === "Open").length} · showing ${list.length}`
+    : "No findings loaded. Load findings (WinSbomCli check --json) or a vulnerability database and press Match.";
+  $("vTable").innerHTML = `<table><thead><tr><th>Severity</th><th>Score</th><th></th><th>ID</th><th>Component</th><th>Version</th><th>Fixed in</th><th>Source</th><th>Status</th></tr></thead><tbody>${
+    list.slice(0, 5000).map((f, i) => { const v = verdict(f); const exp = f.Kev && f.EuExploited ? "KEV+EU" : f.Kev ? "KEV" : f.EuExploited ? "EUVD" : "";
+      return `<tr data-i="${S.findings.indexOf(f)}"><td class="sev ${esc(f.Severity)}">${esc(f.Severity)}</td><td>${f.Score != null ? (+f.Score).toFixed(1) : ""}</td><td>${exp ? `<span class="kev">${exp}</span>` : ""}</td>
+      <td>${esc(f.Id)}</td><td>${esc(f.ComponentName)}</td><td>${esc(f.ComponentVersion)}</td><td>${esc(f.FixedVersion || "")}</td><td>${esc(f.Source)}/${esc(f.Confidence)}</td>
+      <td>${esc(v?.Status || "Open")}${v && v.ComponentVersion && v.ComponentVersion !== f.ComponentVersion && v.Status !== "Open" ? " (older version)" : ""}</td></tr>`; }).join("")}</tbody></table>`;
+  $("vTable").querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => { $("vTable").querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel")); tr.classList.add("sel"); showFinding(+tr.dataset.i); });
+}
+function showFinding(i) {
+  const f = S.findings[i]; S.vsel = i; const v = verdict(f) || {};
+  $("vDetail").className = "";
+  $("vDetail").innerHTML = `<h3 style="margin:0">${esc(f.Id)} ${f.Exploited || f.Kev || f.EuExploited ? '<span class="kev">actively exploited</span>' : ""}</h3>
+    <div class="muted">${esc(f.Severity)} ${f.Score ?? ""} · ${esc(f.ComponentName)} ${esc(f.ComponentVersion)} · ${esc(f.Source)} / ${esc(f.Confidence)} confidence</div>
+    <dl style="margin-top:8px"><dt>Aliases</dt><dd>${esc((f.Aliases || []).join(", "))}</dd><dt>Fixed in</dt><dd>${esc(f.FixedVersion || "-")}</dd><dt>EPSS</dt><dd>${f.Epss != null ? (f.Epss * 100).toFixed(1) + "%" : "-"}</dd>
+    <dt>Link</dt><dd>${f.Url ? `<a href="${esc(f.Url)}" target="_blank" rel="noopener">${esc(f.Url)}</a>` : "-"}</dd><dt>Why it matched</dt><dd>${esc(f.MatchDetail || "")} ${esc(f.Vector || "")}</dd></dl>
+    <p>${esc(f.Summary || "")}</p>
+    <h4>Your verdict</h4>
+    <select id="tStatus">${STATUSES.map(s => `<option ${s === (v.Status || "Open") ? "selected" : ""}>${s}</option>`).join("")}</select>
+    <select id="tJust">${JUST.map(j => `<option ${j === (v.Justification || "") ? "selected" : ""}>${j}</option>`).join("")}</select><br>
+    <textarea id="tComment" rows="3" style="width:100%;margin-top:6px" placeholder="Comment / reasoning">${esc(v.Comment || "")}</textarea>
+    <button class="b p" id="tSave">Apply</button> <span class="muted">Then "Save triage file" to download it (same format as WinSbom).</span>`;
+  $("tSave").onclick = () => {
+    const st = $("tStatus").value, just = st === "NotAffected" ? $("tJust").value || null : null, cm = $("tComment").value.trim() || null;
+    S.triage = S.triage.filter(t => tKey(t.VulnId, t.ComponentKey) !== tKey(f.Id, f.ComponentKey));
+    if (st !== "Open" || cm) S.triage.push({ VulnId: f.Id, ComponentKey: f.ComponentKey, ComponentName: f.ComponentName, ComponentVersion: f.ComponentVersion, Status: st, Justification: just, Comment: cm, By: "viewer", Updated: new Date().toISOString() });
+    renderVulns(); showFinding(i); status("Verdict applied – remember to save the triage file");
+  };
+}
+$("vSaveTriage").onclick = () => download(S.triageName || (S.sbomName || "sbom").replace(/(\.cdx)?\.json$/i, "") + ".triage.json", JSON.stringify(S.triage, null, 2));
+$("vCsv").onclick = () => {
+  const lines = ["Severity;Score;Id;Aliases;Exploited;Component;Version;FixedIn;Source;Confidence;Status;Justification;Comment;Summary;Url",
+    ...visibleFindings().map(f => { const v = verdict(f) || {}; return [f.Severity, f.Score, f.Id, (f.Aliases || []).join(" "), f.Exploited ? "yes" : "", f.ComponentName, f.ComponentVersion, f.FixedVersion, f.Source, f.Confidence, v.Status || "Open", v.Justification, v.Comment, f.Summary, f.Url].map(csvEsc).join(";"); })];
+  download((S.sbomName || "sbom").replace(/\.json$/i, "") + ".findings.csv", "﻿" + lines.join("\n"), "text/csv");
+};
+$("vVex").onclick = () => {
+  if (!S.sbom || !S.findings.length) return alert("No findings.");
+  const state = st => ({ Affected: "exploitable", NotAffected: "not_affected", FalsePositive: "false_positive", Resolved: "resolved" }[st] || "in_triage");
+  const link = String(S.sbom.serialNumber || "").replace("urn:uuid:", "urn:cdx:") + "/1#";
+  const groups = {}; for (const f of S.findings) (groups[f.Id] ||= []).push(f);
+  const vex = { bomFormat: "CycloneDX", specVersion: "1.6", serialNumber: "urn:uuid:" + crypto.randomUUID(), version: 1,
+    metadata: { timestamp: new Date().toISOString().replace(/\.\d+Z$/, "Z"), tools: { components: [{ type: "application", name: "WinSbom Viewer" }] } },
+    vulnerabilities: Object.entries(groups).map(([id, fs]) => { const f = fs[0], vs = fs.map(verdict); const st = vs.some(v => v?.Status === "Affected") ? "Affected" : vs.every(v => v && v.Status !== "Open") ? (vs[0].Status) : "Open";
+      const a = { "bom-ref": "vuln:" + id, id, source: { name: id.startsWith("CVE-") ? "NVD" : f.Source }, analysis: { state: state(st) }, affects: [...new Set(fs.map(x => x.ComponentRef))].map(r => ({ ref: link + r })) };
+      if (f.Score != null) a.ratings = [{ score: +f.Score, severity: String(f.Severity).toLowerCase(), method: /^CVSS:3/.test(f.Vector || "") ? "CVSSv31" : "other", ...(f.Vector ? { vector: f.Vector } : {}) }];
+      if (f.Summary) a.description = f.Summary;
+      const j = vs.find(v => v?.Justification)?.Justification; if (st === "NotAffected" && j) a.analysis.justification = j;
+      const d = vs.filter(v => v?.Comment).map(v => v.Comment).join("\n"); if (d) a.analysis.detail = d; return a; }) };
+  download((S.sbomName || "sbom").replace(/(\.cdx)?\.json$/i, "") + ".vex.cdx.json", JSON.stringify(vex, null, 2));
+};
+$("vGate").onclick = () => {
+  const reasons = [];
+  for (const f of S.findings) { const st = verdict(f)?.Status || "Open", exp = f.Exploited || f.Kev || f.EuExploited, r = f.SeverityRank ?? sevRank(f.Severity);
+    if (exp && (st === "Open" || st === "Affected")) reasons.push(`actively exploited ${f.Id} in ${f.ComponentName} ${f.ComponentVersion} is ${st}`);
+    else if (st === "Affected" && r >= 3) reasons.push(`${f.Severity} ${f.Id} in ${f.ComponentName} is marked affected`);
+    else if (st === "Open" && CONF.indexOf(f.Confidence) >= 1) reasons.push(`no decision for ${f.Id} in ${f.ComponentName} ${f.ComponentVersion}`); }
+  alert(reasons.length ? `RELEASE GATE FAILED (${reasons.length}):\n\n` + reasons.slice(0, 30).join("\n") : "RELEASE GATE PASSED – no open, exploited or affected high/critical findings.");
+};
+
+// ============================================================ diff
+$("diffOld").onchange = async e => {
+  if (!S.sbom) return alert("Load the new SBOM first.");
+  const old = JSON.parse(await readText(e.target.files[0]));
+  const idx = list => { const m = new Map(); for (const c of flatten(list)) { const k = keyOf(c); if (!m.has(k)) m.set(k, []); m.get(k).push(c); } return m; };
+  const a = idx(old.components), b = idx(S.sbom.components), rows = [];
+  for (const [k, nl] of b) { const ol = a.get(k);
+    if (!ol) nl.forEach(c => rows.push(["Added", c, null, c.version]));
+    else { const ov = [...new Set(ol.map(c => c.version || ""))].sort().join(", "), nv = [...new Set(nl.map(c => c.version || ""))].sort().join(", ");
+      if (ov !== nv) rows.push(["Version changed", nl[0], ov, nv]);
+      else { const h = c => (c.hashes || []).find(x => x.alg === "SHA-256")?.content; if (h(ol[0]) && h(nl[0]) && h(ol[0]) !== h(nl[0])) rows.push(["Content changed", nl[0], ov, nv]); } } }
+  for (const [k, ol] of a) if (!b.has(k)) ol.forEach(c => rows.push(["Removed", c, c.version, null]));
+  const hide = $("diffFiles").checked, shown = rows.filter(r => !hide || (r[1].type !== "file" && !keyOf(r[1]).includes("|file|")));
+  $("diffBody").className = "";
+  $("diffBody").innerHTML = `<p>${rows.filter(r => r[0] === "Added").length} added · ${rows.filter(r => r[0] === "Removed").length} removed · ${rows.filter(r => r[0] === "Version changed").length} version changed · ${rows.filter(r => r[0] === "Content changed").length} content changed (showing ${shown.length})</p>
+    <table><thead><tr><th>Change</th><th>Type</th><th>Name</th><th>Old</th><th>New</th><th>Supplier</th></tr></thead><tbody>${
+    shown.map(r => `<tr><td>${r[0]}</td><td>${esc(r[1].type)}</td><td>${esc((r[1].group ? r[1].group + "/" : "") + r[1].name)}</td><td>${esc(r[2] ?? "")}</td><td>${esc(r[3] ?? "")}</td><td>${esc(supplierOf(r[1]))}</td></tr>`).join("")}</tbody></table>`;
+};
+</script>
+</body>
+</html>

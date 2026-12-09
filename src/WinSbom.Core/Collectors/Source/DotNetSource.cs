@@ -24,6 +24,7 @@ internal sealed class DotNetSource
     {
         var comp = new Component { Type = ComponentTypes.Application, Name = Path.GetFileNameWithoutExtension(sln), Description = "Visual Studio solution" };
         comp.SetProperty(Props.Path, sln);
+        comp.SetProperty("winsbom:own-component", "true");
         comp = _s.Add(comp, _s.Owner);
         var dir = Path.GetDirectoryName(sln)!;
         var rx = new Regex(@"^Project\(""\{[^}]+\}""\)\s*=\s*""([^""]+)"",\s*""([^""]+)""", RegexOptions.Multiline);

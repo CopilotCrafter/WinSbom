@@ -29,6 +29,12 @@ public static class CycloneDxReader
                 inv.Lifecycles.Clear();
                 foreach (var l in lc.EnumerateArray()) if (Str(l, "phase") is { } ph) inv.Lifecycles.Add(ph);
             }
+            if (md.TryGetProperty("manufacturer", out var mf))
+            {
+                inv.Creator = new Party { Name = Str(mf, "name") };
+                if (mf.TryGetProperty("url", out var mu) && mu.ValueKind == JsonValueKind.Array) inv.Creator.Url = mu.EnumerateArray().Select(x => x.GetString()).FirstOrDefault();
+                if (mf.TryGetProperty("contact", out var mc) && mc.ValueKind == JsonValueKind.Array) inv.Creator.Email = mc.EnumerateArray().Select(x => Str(x, "email")).FirstOrDefault(x => x != null);
+            }
             if (md.TryGetProperty("component", out var root))
             {
                 inv.Root = ReadComponent(root, "machine");
@@ -58,6 +64,13 @@ public static class CycloneDxReader
             foreach (var c in Flatten(comps))
                 inv.Components.Add(ReadComponent(c, "component-" + (++counter)));
 
+        if (r.TryGetProperty("compositions", out var comps2) && comps2.ValueKind == JsonValueKind.Array)
+            foreach (var cmp in comps2.EnumerateArray())
+                if (Str(cmp, "aggregate") == "incomplete" && cmp.TryGetProperty("assemblies", out var asm))
+                    foreach (var a in asm.EnumerateArray()) if (a.GetString() is { } ar) inv.Incomplete.Add(ar);
+        if (r.TryGetProperty("vulnerabilities", out var vv) && vv.ValueKind == JsonValueKind.Array && vv.GetArrayLength() > 0)
+            inv.MetadataProperties.Add(new("winsbom:contains-vulnerabilities", vv.GetArrayLength().ToString()));
+        if (r.TryGetProperty("specVersion", out var sv)) inv.MetadataProperties.Add(new("winsbom:read-spec-version", sv.GetString() ?? ""));
         if (r.TryGetProperty("dependencies", out var deps))
         {
             var byRef = inv.All.ToDictionary(c => c.BomRef);
@@ -102,6 +115,23 @@ public static class CycloneDxReader
             Cpe = Str(e, "cpe"),
         };
         if (e.TryGetProperty("supplier", out var sup)) c.Supplier = Str(sup, "name");
+        if (e.TryGetProperty("manufacturer", out var man))
+        {
+            c.Supplier ??= Str(man, "name");
+            if (man.TryGetProperty("url", out var mu) && mu.ValueKind == JsonValueKind.Array) c.SupplierUrl = mu.EnumerateArray().Select(x => x.GetString()).FirstOrDefault();
+            if (man.TryGetProperty("contact", out var mc) && mc.ValueKind == JsonValueKind.Array) c.SupplierEmail = mc.EnumerateArray().Select(x => Str(x, "email")).FirstOrDefault(x => x != null);
+        }
+        if (c.SupplierUrl == null && e.TryGetProperty("supplier", out var sup2) && sup2.TryGetProperty("url", out var su) && su.ValueKind == JsonValueKind.Array)
+            c.SupplierUrl = su.EnumerateArray().Select(x => x.GetString()).FirstOrDefault();
+        if (e.TryGetProperty("externalReferences", out var refs))
+            foreach (var r in refs.EnumerateArray())
+            {
+                var er = new ExternalRef { Type = Str(r, "type") ?? "other", Url = Str(r, "url") ?? "", Comment = Str(r, "comment") };
+                if (r.TryGetProperty("hashes", out var rh))
+                    foreach (var h in rh.EnumerateArray())
+                        if (Str(h, "alg") is { } a && Str(h, "content") is { } hc) er.Hashes.Add(new HashValue { Alg = a, Content = hc });
+                c.ExternalReferences.Add(er);
+            }
         c.Supplier ??= Str(e, "publisher") ?? Str(e, "author");
         if (e.TryGetProperty("hashes", out var hashes))
             foreach (var h in hashes.EnumerateArray())
@@ -109,8 +139,11 @@ public static class CycloneDxReader
         if (e.TryGetProperty("licenses", out var lics))
             foreach (var l in lics.EnumerateArray())
             {
-                if (l.TryGetProperty("license", out var li)) { if ((Str(li, "id") ?? Str(li, "name")) is { } ln) c.Licenses.Add(ln); }
-                else if (Str(l, "expression") is { } ex) c.Licenses.Add(ex);
+                string? value; string? ack;
+                if (l.TryGetProperty("license", out var li)) { value = Str(li, "id") ?? Str(li, "name"); ack = Str(li, "acknowledgement"); }
+                else { value = Str(l, "expression"); ack = Str(l, "acknowledgement"); }
+                if (value == null) continue;
+                if (ack == "concluded") c.ConcludedLicenses.Add(value); else c.Licenses.Add(value);
             }
         if (e.TryGetProperty("properties", out var props))
             foreach (var p in props.EnumerateArray())

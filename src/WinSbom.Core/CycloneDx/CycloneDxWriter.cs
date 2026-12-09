@@ -48,7 +48,51 @@ public static class CycloneDxWriter
         }
         w.WriteEndArray();
 
+        WriteCompositions(w, inv, known);
+
         if (findings != null) WriteVulnerabilities(w, findings, triage, null);
+        w.WriteEndObject();
+    }
+
+    private static void WriteCompositions(Utf8JsonWriter w, Inventory inv, HashSet<string> known)
+    {
+        var incomplete = inv.Incomplete.Where(known.Contains).ToList();
+        w.WritePropertyName("compositions");
+        w.WriteStartArray();
+        if (incomplete.Count > 0)
+        {
+            w.WriteStartObject();
+            w.WriteString("aggregate", "incomplete");
+            w.WritePropertyName("assemblies");
+            w.WriteStartArray();
+            foreach (var r in incomplete) w.WriteStringValue(r);
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+        w.WriteStartObject();
+        w.WriteString("aggregate", incomplete.Count > 0 ? "incomplete" : "unknown");
+        w.WritePropertyName("dependencies");
+        w.WriteStartArray();
+        w.WriteStringValue(inv.Root.BomRef);
+        w.WriteEndArray();
+        w.WriteEndObject();
+        w.WriteEndArray();
+    }
+
+    private static void WriteOrg(Utf8JsonWriter w, string name, string? url, string? email)
+    {
+        w.WriteStartObject();
+        w.WriteString("name", name);
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            w.WritePropertyName("url");
+            w.WriteStartArray(); w.WriteStringValue(url); w.WriteEndArray();
+        }
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            w.WritePropertyName("contact");
+            w.WriteStartArray(); w.WriteStartObject(); w.WriteString("email", email); w.WriteEndObject(); w.WriteEndArray();
+        }
         w.WriteEndObject();
     }
 
@@ -82,6 +126,12 @@ public static class CycloneDxWriter
         foreach (var phase in inv.Lifecycles.Distinct()) { w.WriteStartObject(); w.WriteString("phase", phase); w.WriteEndObject(); }
         w.WriteEndArray();
         WriteTools(w, inv.ToolVersion);
+        if (inv.Creator != null && !inv.Creator.IsEmpty)
+        {
+            // BSI TR-03183-2: creator of the SBOM -> metadata.manufacturer (url) / contact (email)
+            w.WritePropertyName("manufacturer");
+            WriteOrg(w, inv.Creator.Name ?? inv.Creator.Email ?? inv.Creator.Url!, inv.Creator.Url, inv.Creator.Email);
+        }
         w.WritePropertyName("component");
         WriteComponent(w, inv.Root, includeRef: true);
         var props = inv.MetadataProperties.ToList();
@@ -111,10 +161,14 @@ public static class CycloneDxWriter
         w.WriteStartObject();
         w.WriteString("type", c.Type);
         if (includeRef) w.WriteString("bom-ref", c.BomRef);
-        if (!string.IsNullOrEmpty(c.Supplier))
+        if (!string.IsNullOrEmpty(c.Supplier) || c.SupplierUrl != null || c.SupplierEmail != null)
         {
+            var name = c.Supplier ?? c.SupplierUrl ?? c.SupplierEmail!;
+            // BSI "Component creator" -> manufacturer (url / contact email); supplier kept for other consumers
+            w.WritePropertyName("manufacturer");
+            WriteOrg(w, name, c.SupplierUrl, c.SupplierEmail);
             w.WritePropertyName("supplier");
-            w.WriteStartObject(); w.WriteString("name", c.Supplier); w.WriteEndObject();
+            WriteOrg(w, name, c.SupplierUrl, null);
         }
         if (!string.IsNullOrEmpty(c.Group)) w.WriteString("group", c.Group);
         w.WriteString("name", string.IsNullOrEmpty(c.Name) ? "(unnamed)" : c.Name);
@@ -130,20 +184,68 @@ public static class CycloneDxWriter
             }
             w.WriteEndArray();
         }
-        if (c.Licenses.Count > 0)
+        WriteLicences(w, c);
+        if (!string.IsNullOrEmpty(c.Cpe)) w.WriteString("cpe", c.Cpe);
+        if (!string.IsNullOrEmpty(c.Purl)) w.WriteString("purl", c.Purl);
+        if (c.ExternalReferences.Count > 0)
         {
-            w.WritePropertyName("licenses");
+            w.WritePropertyName("externalReferences");
             w.WriteStartArray();
-            foreach (var l in c.Licenses.Distinct())
+            foreach (var r in c.ExternalReferences)
             {
-                w.WriteStartObject(); w.WritePropertyName("license"); w.WriteStartObject(); w.WriteString("name", l); w.WriteEndObject(); w.WriteEndObject();
+                w.WriteStartObject();
+                w.WriteString("type", r.Type);
+                w.WriteString("url", r.Url);
+                if (r.Comment != null) w.WriteString("comment", r.Comment);
+                if (r.Hashes.Count > 0)
+                {
+                    w.WritePropertyName("hashes");
+                    w.WriteStartArray();
+                    foreach (var h in r.Hashes) { w.WriteStartObject(); w.WriteString("alg", h.Alg); w.WriteString("content", h.Content); w.WriteEndObject(); }
+                    w.WriteEndArray();
+                }
+                w.WriteEndObject();
             }
             w.WriteEndArray();
         }
-        if (!string.IsNullOrEmpty(c.Cpe)) w.WriteString("cpe", c.Cpe);
-        if (!string.IsNullOrEmpty(c.Purl)) w.WriteString("purl", c.Purl);
         WriteProperties(w, c.Properties);
         w.WriteEndObject();
+    }
+
+    /// <summary>
+    /// CycloneDX 1.6 licences: either a list of license objects, or exactly one expression.
+    /// Original licences -> acknowledgement "declared", distribution licences -> "concluded" (BSI TR-03183-2 mapping).
+    /// </summary>
+    private static void WriteLicences(Utf8JsonWriter w, Component c)
+    {
+        var entries = new List<(string Value, string Ack)>();
+        foreach (var l in c.Licenses.Distinct()) entries.Add((l, "declared"));
+        foreach (var l in c.ConcludedLicenses.Distinct()) entries.Add((l, "concluded"));
+        if (entries.Count == 0) return;
+        w.WritePropertyName("licenses");
+        w.WriteStartArray();
+        var expr = entries.FirstOrDefault(e => WinSbom.Core.Compliance.Spdx.IsExpression(e.Value));
+        if (expr.Value != null)
+        {
+            // only one expression allowed: prefer the concluded (distribution) one
+            var pick = entries.Where(e => WinSbom.Core.Compliance.Spdx.IsExpression(e.Value)).OrderBy(e => e.Ack == "concluded" ? 0 : 1).First();
+            w.WriteStartObject(); w.WriteString("expression", pick.Value); w.WriteString("acknowledgement", pick.Ack); w.WriteEndObject();
+        }
+        else
+        {
+            foreach (var (value, ack) in entries)
+            {
+                w.WriteStartObject();
+                w.WritePropertyName("license");
+                w.WriteStartObject();
+                if (WinSbom.Core.Compliance.Spdx.KnownIds.Contains(value) || value.StartsWith("LicenseRef-")) w.WriteString(value.StartsWith("LicenseRef-") ? "name" : "id", value);
+                else w.WriteString("name", value);
+                w.WriteString("acknowledgement", ack);
+                w.WriteEndObject();
+                w.WriteEndObject();
+            }
+        }
+        w.WriteEndArray();
     }
 
     private static void WriteProperties(Utf8JsonWriter w, IEnumerable<KeyValuePair<string, string>> props)

@@ -38,6 +38,42 @@ public static class FileInspector
         catch { return null; }
     }
 
+    /// <summary>
+    /// Adds SHA-256 and SHA-512 of the file (one read). SHA-512 of the deployable file is required by BSI TR-03183-2;
+    /// SHA-256 is kept for tooling that expects it. Also records the file name and size.
+    /// </summary>
+    public static void AddHashes(WinSbom.Core.Model.Component c, string path)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists) return;
+            c.SetProperty("bsi:component:filename", fi.Name);
+            c.SetProperty("winsbom:file-size", fi.Length.ToString());
+            if (fi.Length > MaxHashBytes) return;
+            using var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+            using var h256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var h512 = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
+            var buf = new byte[1 << 16];
+            int n;
+            while ((n = s.Read(buf, 0, buf.Length)) > 0) { h256.AppendData(buf, 0, n); h512.AppendData(buf, 0, n); }
+            c.Hashes.RemoveAll(h => h.Alg is "SHA-256" or "SHA-512");
+            c.Hashes.Add(new WinSbom.Core.Model.HashValue { Alg = "SHA-256", Content = Convert.ToHexString(h256.GetHashAndReset()).ToLowerInvariant() });
+            c.Hashes.Add(new WinSbom.Core.Model.HashValue { Alg = "SHA-512", Content = Convert.ToHexString(h512.GetHashAndReset()).ToLowerInvariant() });
+        }
+        catch { }
+    }
+
+    public static string? Sha512(string path)
+    {
+        try
+        {
+            using var s = File.OpenRead(path);
+            return Convert.ToHexString(SHA512.HashData(s)).ToLowerInvariant();
+        }
+        catch { return null; }
+    }
+
     public static PeDetails Inspect(string path, bool readSigner = true)
     {
         var d = new PeDetails();

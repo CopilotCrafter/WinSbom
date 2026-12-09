@@ -56,7 +56,7 @@ public sealed class VulnMatcher
         }
         log?.Invoke($"{results.Count} findings");
         return results.Values
-            .OrderByDescending(f => f.Kev).ThenByDescending(f => f.SeverityRank).ThenByDescending(f => f.Score ?? 0)
+            .OrderByDescending(f => f.Exploited).ThenByDescending(f => f.SeverityRank).ThenByDescending(f => f.Score ?? 0)
             .ThenByDescending(f => f.Confidence).ThenBy(f => f.ComponentName).ToList();
     }
 
@@ -323,6 +323,9 @@ public sealed class VulnMatcher
             f.Summary ??= info.Description;
             f.Published ??= info.Published;
             if (info.Kev) { f.Kev = true; f.KevDateAdded = info.KevDateAdded; }
+            if (info.EuExploited) f.EuExploited = true;
+            if (info.EuvdId != null) { f.EuvdId = info.EuvdId; if (!f.Aliases.Contains(info.EuvdId)) f.Aliases.Add(info.EuvdId); }
+            f.Epss ??= info.Epss;
         }
         f.Severity ??= f.Score != null ? Finding.SeverityFromScore(f.Score) : "UNKNOWN";
         f.Url ??= f.Id.StartsWith("CVE-") ? $"https://nvd.nist.gov/vuln/detail/{f.Id}" : null;

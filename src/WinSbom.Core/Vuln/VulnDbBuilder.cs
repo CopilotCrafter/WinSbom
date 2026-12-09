@@ -59,6 +59,15 @@ public static class VulnDbBuilder
             log?.Invoke($"CISA KEV: {n} entries");
         }
 
+        var euvdDir = Path.Combine(folder, "euvd");
+        if (Directory.Exists(euvdDir))
+        {
+            var n = 0;
+            foreach (var f in Directory.GetFiles(euvdDir, "*.json")) n += LoadEuvd(db, f);
+            db.Sources.Add(new VulnSource { Name = "ENISA-EUVD-exploited", Records = n });
+            log?.Invoke($"ENISA EUVD exploited: {n} entries");
+        }
+
         var csafDir = Path.Combine(folder, "csaf");
         if (Directory.Exists(csafDir))
         {
@@ -291,6 +300,39 @@ public static class VulnDbBuilder
             info.Kev = true;
             info.KevDateAdded = v.TryGetProperty("dateAdded", out var d) ? d.GetString() : null;
             n++;
+        }
+        return n;
+    }
+
+    // ================================================================= ENISA EUVD
+
+    /// <summary>EUVD search result page ({"items":[...],"total":n}) or a plain array of EUVD records.</summary>
+    public static int LoadEuvd(VulnDb db, string file)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(file));
+        var items = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement
+            : doc.RootElement.TryGetProperty("items", out var it) ? it : default;
+        if (items.ValueKind != JsonValueKind.Array) return 0;
+        var n = 0;
+        foreach (var v in items.EnumerateArray())
+        {
+            var euvd = Str(v, "id");
+            var aliases = (Str(v, "aliases") ?? "").Split(new[] { '\n', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            double? epss = v.TryGetProperty("epss", out var e) && e.TryGetDouble(out var ed) ? ed : null;
+            if (epss > 1) epss /= 100.0; // EUVD reports percent
+            foreach (var cve in aliases.Where(a => a.StartsWith("CVE-")))
+            {
+                if (!db.Cves.TryGetValue(cve, out var info))
+                {
+                    db.Cves[cve] = info = new CveInfo { Description = Truncate(Str(v, "description")) };
+                    if (v.TryGetProperty("baseScore", out var bs) && bs.TryGetDouble(out var b) && b > 0)
+                    { info.Score = b; info.Severity = Finding.SeverityFromScore(b); info.Vector = Str(v, "baseScoreVector"); }
+                }
+                info.EuExploited = true;
+                info.EuvdId ??= euvd;
+                info.Epss ??= epss;
+                n++;
+            }
         }
         return n;
     }

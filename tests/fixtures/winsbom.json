@@ -1,0 +1,17 @@
+{
+  "sbomCreator": { "name": "Example Equipment GmbH", "email": "psirt@example.com", "url": "https://www.example.com" },
+  "product": {
+    "name": "Example Etch Tool", "manufacturer": "Example Equipment GmbH", "url": "https://www.example.com/etch",
+    "securityTxt": "https://www.example.com/.well-known/security.txt", "securityContact": "psirt@example.com",
+    "cvdPolicy": "https://www.example.com/security/cvd", "supportEnd": "2036-12-31"
+  },
+  "suppliers": {
+    "Example Equipment GmbH": { "url": "https://www.example.com", "email": "psirt@example.com" },
+    "Igor Pavlov": { "url": "https://www.7-zip.org" }
+  },
+  "licences": {
+    "licenseRefPrefix": "Example",
+    "ownSoftware": "LicenseRef-Example-Commercial", "overrides": { "VendorMotion": "LicenseRef-VendorMotion-SDK-EULA", "SECS_GEM_Lib": "LicenseRef-Acme-Commercial" }
+  },
+  "csaf": { "publisherName": "Example Equipment GmbH", "publisherNamespace": "https://www.example.com", "trackingPrefix": "EXAMPLE" }
+}

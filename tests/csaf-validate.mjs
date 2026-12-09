@@ -1,0 +1,10 @@
+import validateStrict from '@secvisogram/csaf-validator-lib/validateStrict.js';
+import * as mandatory from '@secvisogram/csaf-validator-lib/mandatoryTests.js';
+import * as schemaTests from '@secvisogram/csaf-validator-lib/schemaTests.js';
+import { readFileSync } from 'fs';
+const doc = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const tests = [...Object.values(schemaTests), ...Object.values(mandatory)];
+const r = await validateStrict(tests, doc);
+const errs = r.tests.flatMap(t => t.errors.map(e => `${t.name}: ${e.instancePath} ${e.message}`));
+console.log(r.isValid ? `VALID (${r.tests.length} tests)` : `INVALID:\n${errs.join('\n')}`);
+process.exit(r.isValid ? 0 : 1);

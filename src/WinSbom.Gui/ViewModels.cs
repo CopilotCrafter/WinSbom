@@ -108,7 +108,9 @@ public sealed class FindingRow : Observable
     public string Severity => Finding.Severity ?? "UNKNOWN";
     public int SeverityRank => Finding.SeverityRank;
     public string Score => Finding.Score?.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) ?? "";
-    public string Kev => Finding.Kev ? "KEV" : "";
+    public string Kev => Finding.Kev && Finding.EuExploited ? "KEV+EU" : Finding.Kev ? "KEV" : Finding.EuExploited ? "EUVD" : "";
+    public bool Exploited => Finding.Exploited;
+    public string EpssText => Finding.Epss is { } e ? (e * 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "%" : "";
     public string Component => Finding.ComponentName;
     public string? Version => Finding.ComponentVersion;
     public string? FixedIn => Finding.FixedVersion;
@@ -133,4 +135,12 @@ public sealed class PropertyRow
     public PropertyRow(string name, string? value) { Name = name; Value = value ?? ""; }
     public string Name { get; }
     public string Value { get; }
+}
+
+public sealed class FieldSummaryRow
+{
+    public FieldSummaryRow(string level, string field, int count) { Level = level; Field = field; Count = count; }
+    public string Level { get; }
+    public string Field { get; }
+    public int Count { get; }
 }

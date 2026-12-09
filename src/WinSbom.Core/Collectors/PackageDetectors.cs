@@ -209,7 +209,7 @@ public static class PackageDetectors
                                           && e.Name.Equals("pom.properties", StringComparison.OrdinalIgnoreCase)).ToList();
         var jarComp = new Component { Type = ComponentTypes.Library, Name = Path.GetFileName(jarFile) };
         jarComp.SetProperty(Props.Path, jarFile);
-        if (ctx.Options.Hash && FileInspector.Sha256(jarFile) is { } h) jarComp.Hashes.Add(new HashValue { Content = h });
+        if (ctx.Options.Hash) FileInspector.AddHashes(jarComp, jarFile);
         var n = 0;
         var coords = new List<(string G, string A, string V)>();
         foreach (var e in poms)
@@ -226,6 +226,8 @@ public static class PackageDetectors
         {
             jarComp.Name = primary.A; jarComp.Group = primary.G; jarComp.Version = primary.V;
             jarComp.Purl = Purl.Maven(primary.G, primary.A, primary.V);
+            foreach (var l in WinSbom.Core.Compliance.LicenceResolver.PomLicences(zip, primary.G, primary.A))
+                if (!jarComp.Licenses.Contains(l)) jarComp.Licenses.Add(l);
         }
         else
         {
@@ -376,7 +378,7 @@ public static class PackageDetectors
         c.SetProperty(Props.Path, file);
         c.SetProperty("beckhoff:tsproj-tcversion", tc);
         c.SetProperty(Props.VendorFamily, "beckhoff");
-        if (ctx.Options.Hash && FileInspector.Sha256(file) is { } h) c.Hashes.Add(new HashValue { Content = h });
+        if (ctx.Options.Hash) FileInspector.AddHashes(c, file);
         ctx.Add(c, C, parent);
     }
 }

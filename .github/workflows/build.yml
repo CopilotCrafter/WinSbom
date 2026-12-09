@@ -33,11 +33,25 @@ jobs:
           dotnet publish src/WinSbom.Cli @common -o out/pkg
           dotnet publish src/WinSbom.Gui @common -o out/pkg
           Copy-Item README.md out/pkg/
+          Copy-Item viewer/WinSbom-Viewer.html out/pkg/
+          Copy-Item docs/winsbom.example.json out/pkg/winsbom.example.json
           Get-ChildItem out/pkg
 
       - name: Self-test (fixtures + real Windows collectors on the runner)
         shell: pwsh
         run: ./tests/selftest.ps1 -Cli out/pkg/WinSbomCli.exe
+
+      - name: Validate outputs (CycloneDX 1.6 schema, CSAF 2.0 strict)
+        shell: pwsh
+        run: |
+          python -m pip install --quiet "cyclonedx-python-lib[json-validation]"
+          python tests/cdx-validate.py tests/out/selftest.cdx.json tests/out/source.cdx.json tests/out/vsnative.cdx.json tests/out/bsi-source.cdx.json tests/out/bsi.vex.cdx.json tests/out/machine-app.cdx.json
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Push-Location tests
+          npm install --silent --no-save @secvisogram/csaf-validator-lib@3
+          node csaf-validate.mjs out/vex.csaf.json; if ($LASTEXITCODE -ne 0) { exit 1 }
+          node csaf-validate.mjs out/advisory.csaf.json; if ($LASTEXITCODE -ne 0) { exit 1 }
+          Pop-Location
 
       - name: GUI smoke test (start, render all tabs, load an SBOM, exit)
         shell: pwsh
@@ -79,7 +93,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create latest --title "WinSbom (latest build)" --notes "Built automatically from main." --prerelease
           }
-          gh release upload latest WinSbom-win-x64.zip out/pkg/WinSbom.exe out/pkg/WinSbomCli.exe --clobber
+          gh release upload latest WinSbom-win-x64.zip out/pkg/WinSbom.exe out/pkg/WinSbomCli.exe out/pkg/WinSbom-Viewer.html --clobber
           gh release edit latest --notes "Built automatically from main at commit ${{ github.sha }} ($(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC). WinSbom.exe = GUI, WinSbomCli.exe = command line. Get the vulnerability database from the 'vulndb' release."
           $global:LASTEXITCODE = 0
 
@@ -98,10 +112,11 @@ jobs:
           $notes = "WinSbom $ver`n`n" +
                    "* WinSbom.exe - GUI (WPF)`n" +
                    "* WinSbomCli.exe - command line`n" +
-                   "* ${zip} - both + README`n`n" +
+                   "* WinSbom-Viewer.html - offline browser viewer (no installation)`n" +
+                   "* ${zip} - all of the above + README + example winsbom.json`n`n" +
                    "Self-contained win-x64: no installation and no .NET runtime needed.`n" +
                    "Offline vulnerability database: see the 'vulndb' release (rebuilt weekly)."
-          gh release create $tag $zip out/pkg/WinSbom.exe out/pkg/WinSbomCli.exe --target ${{ github.sha }} --title "WinSbom $ver" --notes $notes --latest
+          gh release create $tag $zip out/pkg/WinSbom.exe out/pkg/WinSbomCli.exe out/pkg/WinSbom-Viewer.html --target ${{ github.sha }} --title "WinSbom $ver" --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Release (tags only)

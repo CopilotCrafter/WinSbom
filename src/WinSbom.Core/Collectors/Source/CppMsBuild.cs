@@ -153,7 +153,15 @@ internal sealed class CppMsBuild
                 if (File.Exists(candidate)) { owner = _libs.ForDirectory(Path.GetDirectoryName(candidate)!, projDir, "linked " + Path.GetFileName(lib)); break; }
             }
             if (owner == null && Path.IsPathRooted(lib) && File.Exists(lib)) owner = _libs.ForDirectory(Path.GetDirectoryName(lib)!, projDir, "linked " + Path.GetFileName(lib));
-            if (owner != null) { owner.AddProperty("winsbom:linked-as", Path.GetFileName(lib)); proj.AddDependency(owner.BomRef); continue; }
+            if (owner != null)
+            {
+                owner.AddProperty("winsbom:linked-as", Path.GetFileName(lib));
+                // the linked import/static library is what goes into the linker run: use it as deployable form
+                var libFile = libDirs.Where(Directory.Exists).Select(d => Path.IsPathRooted(lib) ? lib : Path.Combine(d, lib)).FirstOrDefault(File.Exists);
+                if (libFile != null && owner.Sha512 == null) { FileInspector.AddHashes(owner, libFile); owner.SetProperty("winsbom:deployable-file", libFile); }
+                proj.AddDependency(owner.BomRef);
+                continue;
+            }
             // Not found on disk: name the library from the .lib file name
             var lc = LinkLibrary(stem, projFile);
             if (lc != null) proj.AddDependency(lc.BomRef);

@@ -7,6 +7,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\viewer\WinSbom-Viewer.html" LogicalName="WinSbom-Viewer.html" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\WinSbom.Core\WinSbom.Core.csproj" />
   </ItemGroup>
 </Project>

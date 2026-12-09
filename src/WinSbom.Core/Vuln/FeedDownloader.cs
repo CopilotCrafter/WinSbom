@@ -35,6 +35,8 @@ public sealed class FeedDownloader
     public bool Osv { get; set; } = true;
     public bool Kev { get; set; } = true;
     public bool Csaf { get; set; } = true;
+    public bool Euvd { get; set; } = true;
+    public const string EuvdBase = "https://euvdservices.enisa.europa.eu/api";
     public int NvdFromYear { get; set; } = 2002;
     public List<string> CsafProviders { get; } = new(DefaultCsafProviders);
     public List<string> Ecosystems { get; } = new(OsvEcosystems);
@@ -66,6 +68,7 @@ public sealed class FeedDownloader
                 await Try($"OSV {eco}", () => DownloadFile(string.Format(OsvUrl, eco), Path.Combine(dir, eco + ".zip"), ct));
         }
         if (Kev) await Try("CISA KEV", () => DownloadFile(KevUrl, Path.Combine(folder, "kev.json"), ct));
+        if (Euvd) await Try("ENISA EUVD exploited", () => DownloadEuvdExploited(Directory.CreateDirectory(Path.Combine(folder, "euvd")).FullName, ct));
         if (Csaf)
         {
             var dir = Directory.CreateDirectory(Path.Combine(folder, "csaf")).FullName;
@@ -150,6 +153,35 @@ public sealed class FeedDownloader
             try { await DownloadFile(u, Path.Combine(target, name), ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { _log?.Invoke($"CSAF {u}: {ex.Message}"); }
         }
+    }
+
+    /// <summary>Pages through EUVD vulnerabilities flagged as exploited (max 100 per page).</summary>
+    private async Task DownloadEuvdExploited(string dir, CancellationToken ct)
+    {
+        foreach (var old in Directory.GetFiles(dir, "*.json")) File.Delete(old);
+        foreach (var endpoint in new[] { "search", "vulnerabilities" })
+        {
+            var page = 0; var got = 0; long total = long.MaxValue;
+            try
+            {
+                while (got < total && page < 500)
+                {
+                    var url = $"{EuvdBase}/{endpoint}?exploited=true&size=100&page={page}";
+                    _log?.Invoke($"GET {url}");
+                    var text = await _http.GetStringAsync(url, ct);
+                    using var doc = JsonDocument.Parse(text);
+                    if (!doc.RootElement.TryGetProperty("items", out var items) || items.GetArrayLength() == 0) break;
+                    if (doc.RootElement.TryGetProperty("total", out var t) && t.TryGetInt64(out var tv)) total = tv;
+                    await File.WriteAllTextAsync(Path.Combine(dir, $"exploited-{page:0000}.json"), text, ct);
+                    got += items.GetArrayLength();
+                    page++;
+                    await Task.Delay(300, ct); // be polite
+                }
+                if (got > 0) { _log?.Invoke($"EUVD: {got} exploited vulnerabilities"); return; }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log?.Invoke($"EUVD {endpoint}: {ex.Message}"); }
+        }
+        throw new InvalidOperationException("EUVD returned no exploited vulnerabilities");
     }
 
     private async Task<JsonElement> GetJson(string url, CancellationToken ct)

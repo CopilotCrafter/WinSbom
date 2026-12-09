@@ -1,5 +1,13 @@
 namespace WinSbom.Core.Model;
 
+public sealed class Party
+{
+    public string? Name { get; set; }
+    public string? Email { get; set; }
+    public string? Url { get; set; }
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Email) && string.IsNullOrWhiteSpace(Url) && string.IsNullOrWhiteSpace(Name);
+}
+
 public sealed class CollectorStatus
 {
     public string Name { get; set; } = "";
@@ -21,6 +29,10 @@ public sealed class Inventory
     public List<Component> Components { get; } = new();
     public List<CollectorStatus> Collectors { get; } = new();
     public List<KeyValuePair<string, string>> MetadataProperties { get; } = new();
+    /// <summary>SBOM creator (BSI "Creator of the SBOM": e-mail or URL).</summary>
+    public Party? Creator { get; set; }
+    /// <summary>Components whose dependencies or version could not be fully resolved (CycloneDX compositions "incomplete").</summary>
+    public HashSet<string> Incomplete { get; } = new();
     /// <summary>CycloneDX lifecycle phases: "operations" for machine scans, "pre-build" for source scans.</summary>
     public List<string> Lifecycles { get; } = new() { "operations" };
     public string ToolVersion { get; set; } = typeof(Inventory).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
@@ -50,6 +62,10 @@ public sealed class Inventory
             existing.Purl ??= c.Purl;
             existing.Cpe ??= c.Cpe;
             existing.Supplier ??= c.Supplier;
+            existing.SupplierUrl ??= c.SupplierUrl;
+            existing.SupplierEmail ??= c.SupplierEmail;
+            foreach (var l in c.Licenses) if (!existing.Licenses.Contains(l)) existing.Licenses.Add(l);
+            foreach (var r in c.ExternalReferences) existing.AddExternalRef(r.Type, r.Url, r.Comment);
             return existing;
         }
         if (string.IsNullOrEmpty(c.BomRef)) c.BomRef = MakeRef(c);

@@ -59,7 +59,7 @@ public sealed class DriverCollector : ICollector
             c.SetProperty(Props.Signer, pe.Signer);
             if ((pe.CompanyName ?? "").Contains("Beckhoff", StringComparison.OrdinalIgnoreCase))
                 c.SetProperty(Props.VendorFamily, "beckhoff");
-            if (ctx.Options.Hash && FileInspector.Sha256(image) is { } h) c.Hashes.Add(new HashValue { Content = h });
+            if (ctx.Options.Hash) FileInspector.AddHashes(c, image);
             ctx.Add(c, Name);
             n++;
         }

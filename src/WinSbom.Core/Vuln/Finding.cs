@@ -19,6 +19,12 @@ public sealed class Finding
     public string? Vector { get; set; }
     public bool Kev { get; set; }
     public string? KevDateAdded { get; set; }
+    /// <summary>Exploited according to ENISA EUVD (EU KEV).</summary>
+    public bool EuExploited { get; set; }
+    public string? EuvdId { get; set; }
+    /// <summary>EPSS probability (0–1) from EUVD, when available.</summary>
+    public double? Epss { get; set; }
+    public bool Exploited => Kev || EuExploited;
     public string? Summary { get; set; }
     public string? FixedVersion { get; set; }
     public string? Url { get; set; }

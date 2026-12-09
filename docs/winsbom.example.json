@@ -1,0 +1,40 @@
+{
+  "sbomCreator": {
+    "name": "Example Equipment GmbH",
+    "email": "psirt@example.com",
+    "url": "https://www.example.com"
+  },
+  "product": {
+    "name": "Example Etch Tool",
+    "manufacturer": "Example Equipment GmbH",
+    "url": "https://www.example.com/etch-tool",
+    "securityTxt": "https://www.example.com/.well-known/security.txt",
+    "securityContact": "psirt@example.com",
+    "cvdPolicy": "https://www.example.com/security/cvd-policy",
+    "supportEnd": "2035-12-31"
+  },
+  "suppliers": {
+    "Example Equipment GmbH": {
+      "email": "psirt@example.com",
+      "url": "https://www.example.com"
+    },
+    "Vendor Motion AG": {
+      "url": "https://www.vendor-motion.example"
+    }
+  },
+  "licences": {
+    "concludedFromDeclared": true,
+    "licenseRefPrefix": "Example",
+    "ownSoftware": "LicenseRef-Example-Commercial",
+    "overrides": {
+      "VendorMotion": "LicenseRef-VendorMotion-SDK-EULA",
+      "publisher:Microsoft Corporation": "LicenseRef-scancode-proprietary-license"
+    }
+  },
+  "csaf": {
+    "publisherName": "Example Equipment GmbH",
+    "publisherNamespace": "https://www.example.com",
+    "trackingPrefix": "EXAMPLE-SA"
+  },
+  "profile": "bsi"
+}

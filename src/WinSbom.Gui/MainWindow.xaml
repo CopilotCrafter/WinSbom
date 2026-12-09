@@ -21,7 +21,7 @@
       <Setter Property="Foreground" Value="White"/>
       <Setter Property="HorizontalAlignment" Value="Center"/>
       <Style.Triggers>
-        <DataTrigger Binding="{Binding Kev}" Value="KEV"><Setter Property="Background" Value="Black"/></DataTrigger>
+        <DataTrigger Binding="{Binding Exploited}" Value="True"><Setter Property="Background" Value="Black"/></DataTrigger>
       </Style.Triggers>
     </Style>
   </Window.Resources>
@@ -39,11 +39,13 @@
       </MenuItem>
       <MenuItem Header="_Export" x:Name="MenuExport" IsEnabled="False">
         <MenuItem Header="SBOM (CycloneDX 1.6 JSON)…" Click="OnSaveSbom"/>
-        <MenuItem Header="SBOM with vulnerabilities (CycloneDX + VEX)…" Click="OnExportSbomVex"/>
-        <MenuItem Header="VEX only (CycloneDX)…" Click="OnExportVex"/>
+        <MenuItem Header="CSAF 2.0 VEX (BSI-recommended)…" Click="OnExportCsafVex"/>
+        <MenuItem Header="CSAF 2.0 security advisory…" Click="OnExportCsafAdvisory"/>
+        <MenuItem Header="CycloneDX VEX (separate document)…" Click="OnExportVex"/>
         <Separator/>
         <MenuItem Header="Components CSV…" Click="OnExportComponentsCsv"/>
         <MenuItem Header="Findings CSV…" Click="OnExportFindingsCsv"/>
+        <MenuItem Header="BSI compliance issues CSV…" Click="OnExportComplianceCsv"/>
         <MenuItem Header="HTML report…" Click="OnExportHtml"/>
       </MenuItem>
       <MenuItem Header="_Help">
@@ -104,6 +106,7 @@
               <CheckBox x:Name="OptHash" IsChecked="True" Content="SHA-256 hashes"/>
               <CheckBox x:Name="OptSigners" IsChecked="True" Content="Authenticode signer"/>
               <CheckBox x:Name="OptCpe" IsChecked="True" Content="Generate CPE identifiers (for CVE matching)"/>
+              <CheckBox x:Name="OptBsi" IsChecked="True" Content="BSI TR-03183-2 profile (EU CRA): licences, SHA-512, creator…"/>
 
               <TextBlock Style="{StaticResource SectionHeader}" Text="Extra folders (your own software, PLC projects)"/>
               <ListBox x:Name="PathList" Height="110"/>
@@ -123,7 +126,7 @@
               <CheckBox x:Name="OptSourceOnly" Content="Source code only (skip this machine's inventory)" Margin="0,6,0,0"
                         Checked="OnSourceOnlyChanged" Unchecked="OnSourceOnlyChanged"/>
               <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                <TextBlock Text="Product version (optional):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="Product version (BSI: one SBOM per version):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox x:Name="SourceVersion" Width="110" VerticalContentAlignment="Center"/>
               </StackPanel>
 
@@ -227,6 +230,7 @@
           <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
             <Button x:Name="CheckButton" Content="Check vulnerabilities" FontWeight="SemiBold" Click="OnCheck"/>
             <Button Content="Load database…" Click="OnLoadDb"/>
+            <Button Content="Release gate" Click="OnGate" ToolTip="CRA Annex I Part I (2)(a): no known exploitable vulnerabilities at release"/>
             <TextBlock Text="Severity ≥" VerticalAlignment="Center" Margin="12,0,6,0"/>
             <ComboBox x:Name="VSeverity" Width="100" SelectedIndex="0" SelectionChanged="OnVulnFilterChanged">
               <ComboBoxItem Content="All"/><ComboBoxItem Content="Low"/><ComboBoxItem Content="Medium"/><ComboBoxItem Content="High"/><ComboBoxItem Content="Critical"/>
@@ -253,7 +257,8 @@
               <DataGrid.Columns>
                 <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="80" ElementStyle="{StaticResource SevCell}" SortMemberPath="SeverityRank"/>
                 <DataGridTextColumn Header="Score" Binding="{Binding Score}" Width="50"/>
-                <DataGridTextColumn Header="" Binding="{Binding Kev}" Width="38" ElementStyle="{StaticResource KevCell}"/>
+                <DataGridTextColumn Header="Exploited" Binding="{Binding Kev}" Width="62" ElementStyle="{StaticResource KevCell}"/>
+                <DataGridTextColumn Header="EPSS" Binding="{Binding EpssText}" Width="50"/>
                 <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="140"/>
                 <DataGridTextColumn Header="Component" Binding="{Binding Component}" Width="2*"/>
                 <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="100"/>
@@ -293,6 +298,105 @@
               </StackPanel>
             </ScrollViewer>
           </Grid>
+        </DockPanel>
+      </TabItem>
+
+      <!-- ============================== COMPLIANCE ============================== -->
+      <TabItem Header="  Compliance (CRA)  ">
+        <Grid Margin="10">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="380"/>
+            <ColumnDefinition Width="12"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <TextBlock Style="{StaticResource SectionHeader}" Margin="0,0,0,4" Text="Organisation &amp; product (winsbom.json)"/>
+              <TextBlock x:Name="CfgPath" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="11"/>
+              <TextBlock Text="SBOM creator – name" Margin="0,6,0,1"/><TextBox x:Name="CfgCreatorName"/>
+              <TextBlock Text="SBOM creator – e-mail (required by BSI)" Margin="0,6,0,1"/><TextBox x:Name="CfgCreatorEmail"/>
+              <TextBlock Text="SBOM creator – URL" Margin="0,6,0,1"/><TextBox x:Name="CfgCreatorUrl"/>
+              <TextBlock Text="Product name" Margin="0,10,0,1"/><TextBox x:Name="CfgProductName"/>
+              <TextBlock Text="Manufacturer" Margin="0,6,0,1"/><TextBox x:Name="CfgManufacturer"/>
+              <TextBlock Text="Product URL" Margin="0,6,0,1"/><TextBox x:Name="CfgProductUrl"/>
+              <TextBlock Text="Vulnerability contact (e-mail/URL, CRA Art. 13(17))" Margin="0,6,0,1"/><TextBox x:Name="CfgSecContact"/>
+              <TextBlock Text="security.txt URL" Margin="0,6,0,1"/><TextBox x:Name="CfgSecTxt"/>
+              <TextBlock Text="CVD policy URL" Margin="0,6,0,1"/><TextBox x:Name="CfgCvd"/>
+              <TextBlock Text="End of support period (yyyy-mm-dd)" Margin="0,6,0,1"/><TextBox x:Name="CfgSupportEnd"/>
+              <TextBlock Text="Licence of your own software (e.g. LicenseRef-Acme-Commercial)" Margin="0,10,0,1"/><TextBox x:Name="CfgOwnLicence"/>
+              <TextBlock Text="LicenseRef prefix (your organisation token)" Margin="0,6,0,1"/><TextBox x:Name="CfgRefPrefix"/>
+              <TextBlock Text="CSAF tracking prefix" Margin="0,6,0,1"/><TextBox x:Name="CfgCsafPrefix"/>
+              <TextBlock Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="11" Margin="0,6,0,0"
+                         Text="Supplier contacts and licence overrides: edit the suppliers / licences.overrides sections of winsbom.json (Open file)."/>
+              <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Button Content="Save" FontWeight="SemiBold" Click="OnSaveConfig"/>
+                <Button Content="Open file…" Click="OnOpenConfig"/>
+                <Button Content="Edit in Notepad" Click="OnEditConfig"/>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+          <DockPanel Grid.Column="2">
+            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+              <Button Content="Validate current SBOM" FontWeight="SemiBold" Click="OnValidate"/>
+              <Button Content="Apply BSI profile to current SBOM" Click="OnApplyBsi" ToolTip="Adds creator, licences, SHA-512, BSI properties and re-validates"/>
+            </WrapPanel>
+            <TextBlock x:Name="ComplianceSummary" DockPanel.Dock="Top" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,6"
+                       Text="Scan or open an SBOM, then validate it against BSI TR-03183-2 v2.1.0."/>
+            <DataGrid x:Name="ComplianceFields" DockPanel.Dock="Top" Height="200" Margin="0,0,0,8">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Level" Binding="{Binding Level}" Width="90"/>
+                <DataGridTextColumn Header="Field" Binding="{Binding Field}" Width="*"/>
+                <DataGridTextColumn Header="Components missing it" Binding="{Binding Count}" Width="160"/>
+              </DataGrid.Columns>
+            </DataGrid>
+            <DataGrid x:Name="ComplianceIssues">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Level" Binding="{Binding Level}" Width="80"/>
+                <DataGridTextColumn Header="Field" Binding="{Binding Field}" Width="200"/>
+                <DataGridTextColumn Header="Component" Binding="{Binding Component}" Width="*"/>
+                <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="100"/>
+                <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="2*"/>
+              </DataGrid.Columns>
+            </DataGrid>
+          </DockPanel>
+        </Grid>
+      </TabItem>
+
+      <!-- ============================== RELEASES ============================== -->
+      <TabItem Header="  Releases  ">
+        <DockPanel Margin="10">
+          <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Registry folder:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox x:Name="RegistryPath" Grid.Column="1" VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+              <Button Content="…" Padding="8,2" Click="OnBrowseRegistry"/>
+              <Button Content="Refresh" Click="OnRefreshRegistry"/>
+            </StackPanel>
+          </Grid>
+          <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="Version:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <TextBox x:Name="RelVersion" Width="110" VerticalContentAlignment="Center"/>
+            <TextBlock Text="Support end:" VerticalAlignment="Center" Margin="12,0,6,0"/>
+            <TextBox x:Name="RelSupportEnd" Width="110" VerticalContentAlignment="Center"/>
+            <Button Content="Register current SBOM as release" Margin="12,0,6,0" Click="OnRegisterRelease"/>
+            <Button Content="Monitor all releases" FontWeight="SemiBold" Click="OnMonitor" ToolTip="Re-check all releases in support against the loaded vulnerability database"/>
+            <Button Content="Verify integrity" Click="OnVerifyRegistry"/>
+          </WrapPanel>
+          <TextBox x:Name="MonitorLog" DockPanel.Dock="Bottom" Height="220" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
+                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource Panel}" Margin="0,8,0,0"/>
+          <DataGrid x:Name="ReleaseGrid" MouseDoubleClick="OnOpenRelease">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="2*"/>
+              <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="110"/>
+              <DataGridTextColumn Header="Released" Binding="{Binding ReleaseDate}" Width="100"/>
+              <DataGridTextColumn Header="Support end" Binding="{Binding SupportEnd}" Width="100"/>
+              <DataGridTextColumn Header="Components" Binding="{Binding Components}" Width="90"/>
+              <DataGridTextColumn Header="SBOM" Binding="{Binding Sbom}" Width="3*"/>
+            </DataGrid.Columns>
+          </DataGrid>
         </DockPanel>
       </TabItem>
 

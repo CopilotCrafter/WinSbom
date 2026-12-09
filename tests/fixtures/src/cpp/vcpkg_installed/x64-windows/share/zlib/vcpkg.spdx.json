@@ -1,0 +1,1 @@
+{"spdxVersion":"SPDX-2.2","packages":[{"name":"zlib","SPDXID":"SPDXRef-port","versionInfo":"1.2.11","downloadLocation":"git+https://github.com/Microsoft/vcpkg#ports/zlib","licenseConcluded":"Zlib","licenseDeclared":"NOASSERTION"}]}

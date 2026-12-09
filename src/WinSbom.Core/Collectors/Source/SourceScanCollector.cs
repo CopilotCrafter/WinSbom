@@ -53,6 +53,7 @@ internal sealed class SourceContext
         };
         c.SetProperty(Props.Path, full);
         c.SetProperty(Props.Key, $"project|{full}".ToLowerInvariant());
+        c.SetProperty("winsbom:own-component", "true");
         c = Add(c, null);
         Projects[full] = c;
         return c;
@@ -121,6 +122,7 @@ public sealed class SourceScanCollector : ICollector
                 owner = new Component { Type = ComponentTypes.Application, Name = Path.GetFileName(root), Description = "Source tree " + root };
                 owner.SetProperty(Props.Path, root);
                 owner.SetProperty(Props.Key, $"source-root|{root}".ToLowerInvariant());
+                owner.SetProperty("winsbom:own-component", "true");
                 owner = ctx.Add(owner, Name);
             }
             ScanTree(ctx, root, owner);

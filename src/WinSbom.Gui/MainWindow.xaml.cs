@@ -8,6 +8,8 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 using WinSbom.Core.Collectors;
+using WinSbom.Core.Compliance;
+using WinSbom.Core.Release;
 using WinSbom.Core.CycloneDx;
 using WinSbom.Core.Model;
 using WinSbom.Core.Reports;
@@ -31,6 +33,9 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _cts;
     private readonly StringBuilder _log = new();
     private Settings _settings = Settings.Load();
+    private WinSbomConfig _cfg = new();
+    private string _cfgPath = WinSbomConfig.UserConfigPath;
+    private ComplianceReport? _compliance;
 
     private const string JsonFilter = "CycloneDX JSON (*.json)|*.json|All files (*.*)|*.*";
     private const string DbFilter = "WinSbom vulnerability DB (*.json.gz)|*.json.gz;*.gz|All files (*.*)|*.*";
@@ -70,6 +75,10 @@ public partial class MainWindow : Window
             candidate = Path.Combine(AppContext.BaseDirectory, "vulndb.json.gz");
         if (File.Exists(candidate)) { _dbPath = candidate; DbText.Text = "Vulnerability DB: " + Path.GetFileName(candidate) + " (loads on first check)"; }
 
+        LoadConfigIntoForm();
+        RegistryPath.Text = _settings.RegistryPath ?? "";
+        if (Directory.Exists(RegistryPath.Text)) RefreshRegistry();
+
         if (App.SmokeTest) RunSmokeTest();
     }
 
@@ -96,6 +105,7 @@ public partial class MainWindow : Window
         _settings.SourcePaths = _sources.ToList();
         try { _settings.OutputDir = Path.GetDirectoryName(OutputPath.Text) ?? ""; } catch { }
         _settings.DbPath = _dbPath;
+        _settings.RegistryPath = RegistryPath.Text;
         _settings.Save();
     }
 
@@ -209,7 +219,16 @@ public partial class MainWindow : Window
         try
         {
             Status("Scanning…");
-            var inv = await Task.Run(() => new Scanner().Run(opts, Log, progress, ct), ct);
+            var bsi = OptBsi.IsChecked == true;
+            var productVersion = string.IsNullOrWhiteSpace(SourceVersion.Text) ? null : SourceVersion.Text.Trim();
+            var cfg = _cfg;
+            var inv = await Task.Run(() =>
+            {
+                var result = new Scanner().Run(opts, Log, progress, ct);
+                if (productVersion != null) result.Root.Version = productVersion;
+                if (bsi) BsiProfile.Apply(result, cfg, Log);
+                return result;
+            }, ct);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
             await Task.Run(() => CycloneDxWriter.Write(inv, output));
             Log($"SBOM written: {output}");
@@ -592,6 +611,205 @@ public partial class MainWindow : Window
         return false;
     }
 
+    // ================================================================== CSAF / gate
+
+    private void OnExportCsafVex(object sender, RoutedEventArgs e) => ExportCsaf("csaf_vex", ".vex.csaf.json");
+    private void OnExportCsafAdvisory(object sender, RoutedEventArgs e) => ExportCsaf("csaf_security_advisory", ".advisory.csaf.json");
+
+    private void ExportCsaf(string category, string suffix)
+    {
+        if (_inv == null || !RequireFindings()) return;
+        var path = AskSave("CSAF JSON (*.json)|*.json", Stem() + suffix);
+        if (path == null) return;
+        CsafWriter.Write(path, _inv, _findings, _triage, _cfg, new CsafWriter.Options { Category = category });
+        Status("Exported " + path);
+    }
+
+    private void OnGate(object sender, RoutedEventArgs e)
+    {
+        if (_triage == null || _findings.Count == 0 && _db == null) { MessageBox.Show(this, "Run 'Check vulnerabilities' first.", "WinSbom"); return; }
+        var g = ReleaseGate.Evaluate(_findings, _triage);
+        MessageBox.Show(this, g.Passed
+                ? "PASSED – no open, exploited or affected high/critical findings.\n\nCRA Annex I Part I (2)(a): no known exploitable vulnerabilities."
+                : $"FAILED – {g.Reasons.Count} reasons:\n\n" + string.Join("\n", g.Reasons.Take(25).Select(r => "• " + r)) + (g.Reasons.Count > 25 ? "\n…" : ""),
+            "Release gate", MessageBoxButton.OK, g.Passed ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    // ================================================================== compliance
+
+    private void LoadConfigIntoForm()
+    {
+        try { _cfg = WinSbomConfig.Load(); } catch { _cfg = new WinSbomConfig(); }
+        _cfgPath = _cfg.LoadedFrom ?? WinSbomConfig.UserConfigPath;
+        CfgPath.Text = (_cfg.LoadedFrom != null ? "Loaded from " : "Will be saved to ") + _cfgPath;
+        CfgCreatorName.Text = _cfg.SbomCreator.Name ?? ""; CfgCreatorEmail.Text = _cfg.SbomCreator.Email ?? ""; CfgCreatorUrl.Text = _cfg.SbomCreator.Url ?? "";
+        CfgProductName.Text = _cfg.Product.Name ?? ""; CfgManufacturer.Text = _cfg.Product.Manufacturer ?? ""; CfgProductUrl.Text = _cfg.Product.Url ?? "";
+        CfgSecContact.Text = _cfg.Product.SecurityContact ?? ""; CfgSecTxt.Text = _cfg.Product.SecurityTxt ?? ""; CfgCvd.Text = _cfg.Product.CvdPolicy ?? "";
+        CfgSupportEnd.Text = _cfg.Product.SupportEnd ?? ""; CfgOwnLicence.Text = _cfg.Licences.OwnSoftware ?? ""; CfgRefPrefix.Text = _cfg.Licences.LicenseRefPrefix ?? "";
+        CfgCsafPrefix.Text = _cfg.Csaf.TrackingPrefix ?? "";
+        RelSupportEnd.Text = _cfg.Product.SupportEnd ?? "";
+    }
+
+    private static string? N(TextBox t) => string.IsNullOrWhiteSpace(t.Text) ? null : t.Text.Trim();
+
+    private void OnSaveConfig(object sender, RoutedEventArgs e)
+    {
+        _cfg.SbomCreator.Name = N(CfgCreatorName); _cfg.SbomCreator.Email = N(CfgCreatorEmail); _cfg.SbomCreator.Url = N(CfgCreatorUrl);
+        _cfg.Product.Name = N(CfgProductName); _cfg.Product.Manufacturer = N(CfgManufacturer); _cfg.Product.Url = N(CfgProductUrl);
+        _cfg.Product.SecurityContact = N(CfgSecContact); _cfg.Product.SecurityTxt = N(CfgSecTxt); _cfg.Product.CvdPolicy = N(CfgCvd);
+        _cfg.Product.SupportEnd = N(CfgSupportEnd); _cfg.Licences.OwnSoftware = N(CfgOwnLicence); _cfg.Licences.LicenseRefPrefix = N(CfgRefPrefix);
+        _cfg.Csaf.TrackingPrefix = N(CfgCsafPrefix);
+        _cfg.Csaf.PublisherName ??= _cfg.Product.Manufacturer ?? _cfg.SbomCreator.Name;
+        _cfg.Csaf.PublisherNamespace ??= _cfg.SbomCreator.Url ?? _cfg.Product.Url;
+        try { _cfg.Save(_cfgPath); CfgPath.Text = "Saved to " + _cfgPath; Status("Configuration saved"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Cannot save configuration", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private void OnOpenConfig(object sender, RoutedEventArgs e)
+    {
+        var p = AskOpen("winsbom.json|*.json");
+        if (p == null) return;
+        try { _cfg = WinSbomConfig.Load(p); _cfgPath = p; } catch (Exception ex) { MessageBox.Show(this, ex.Message, "WinSbom"); return; }
+        var keep = _cfg; LoadFormFrom(keep);
+    }
+
+    private void LoadFormFrom(WinSbomConfig cfg)
+    {
+        CfgPath.Text = "Loaded from " + _cfgPath;
+        CfgCreatorName.Text = cfg.SbomCreator.Name ?? ""; CfgCreatorEmail.Text = cfg.SbomCreator.Email ?? ""; CfgCreatorUrl.Text = cfg.SbomCreator.Url ?? "";
+        CfgProductName.Text = cfg.Product.Name ?? ""; CfgManufacturer.Text = cfg.Product.Manufacturer ?? ""; CfgProductUrl.Text = cfg.Product.Url ?? "";
+        CfgSecContact.Text = cfg.Product.SecurityContact ?? ""; CfgSecTxt.Text = cfg.Product.SecurityTxt ?? ""; CfgCvd.Text = cfg.Product.CvdPolicy ?? "";
+        CfgSupportEnd.Text = cfg.Product.SupportEnd ?? ""; CfgOwnLicence.Text = cfg.Licences.OwnSoftware ?? ""; CfgRefPrefix.Text = cfg.Licences.LicenseRefPrefix ?? "";
+        CfgCsafPrefix.Text = cfg.Csaf.TrackingPrefix ?? "";
+    }
+
+    private void OnEditConfig(object sender, RoutedEventArgs e)
+    {
+        if (!File.Exists(_cfgPath)) OnSaveConfig(sender, e);
+        try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + _cfgPath + "\"") { UseShellExecute = false }); } catch { }
+    }
+
+    private void OnValidate(object sender, RoutedEventArgs e)
+    {
+        if (_inv == null) { MessageBox.Show(this, "Scan or open an SBOM first.", "WinSbom"); return; }
+        ShowCompliance(BsiValidator.Validate(_inv));
+    }
+
+    private async void OnApplyBsi(object sender, RoutedEventArgs e)
+    {
+        if (_inv == null) { MessageBox.Show(this, "Scan or open an SBOM first.", "WinSbom"); return; }
+        var inv = _inv; var cfg = _cfg;
+        Status("Applying BSI profile…");
+        await Task.Run(() =>
+        {
+            inv.MetadataProperties.RemoveAll(m => m.Key is "winsbom:read-spec-version" or "winsbom:contains-vulnerabilities");
+            BsiProfile.Apply(inv, cfg, null);
+        });
+        if (_sbomPath != null && MessageBox.Show(this, "Save the updated SBOM now?", "WinSbom", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+            OnSaveSbom(sender, e);
+        RefreshInventory();
+        ShowCompliance(BsiValidator.Validate(inv));
+        Status("BSI profile applied");
+    }
+
+    private void ShowCompliance(ComplianceReport r)
+    {
+        _compliance = r;
+        ComplianceSummary.Text = $"{r.Profile}: {(r.Conformant ? "CONFORMANT" : "NOT CONFORMANT")} – {r.Components} components, {r.Required} required-field findings."
+            + string.Concat(r.Issues.Where(i => i.ComponentRef == null).Select(i => $"\n• SBOM: {i.Field} – {i.Message}"));
+        ComplianceFields.ItemsSource = r.Summary().Select(x => new FieldSummaryRow(x.Level.ToString(), x.Field, x.Count)).ToList();
+        ComplianceIssues.ItemsSource = r.Issues.Where(i => i.Level != IssueLevel.Info).ToList();
+    }
+
+    private void OnExportComplianceCsv(object sender, RoutedEventArgs e)
+    {
+        if (_inv == null) return;
+        _compliance ??= BsiValidator.Validate(_inv);
+        var path = AskSave("CSV (*.csv)|*.csv", Stem() + ".bsi-issues.csv");
+        if (path == null) return;
+        BsiValidator.WriteCsv(_compliance, path);
+        Status("Exported " + path);
+    }
+
+    // ================================================================== releases
+
+    private void OnBrowseRegistry(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "Release registry folder (file share or git working copy)" };
+        if (dlg.ShowDialog(this) == true) { RegistryPath.Text = dlg.FolderName; RefreshRegistry(); }
+    }
+
+    private void OnRefreshRegistry(object sender, RoutedEventArgs e) => RefreshRegistry();
+
+    private ReleaseRegistry? OpenRegistry()
+    {
+        if (string.IsNullOrWhiteSpace(RegistryPath.Text)) { MessageBox.Show(this, "Choose a registry folder first.", "WinSbom"); return null; }
+        try { return ReleaseRegistry.Open(RegistryPath.Text.Trim()); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Registry"); return null; }
+    }
+
+    private void RefreshRegistry()
+    {
+        try { ReleaseGrid.ItemsSource = ReleaseRegistry.Open(RegistryPath.Text.Trim()).Releases.ToList(); } catch { }
+    }
+
+    private void OnRegisterRelease(object sender, RoutedEventArgs e)
+    {
+        if (_inv == null || _sbomPath == null) { MessageBox.Show(this, "Scan or open (and save) an SBOM first.", "WinSbom"); return; }
+        var reg = OpenRegistry(); if (reg == null) return;
+        var r = BsiValidator.Validate(_inv);
+        if (!r.Conformant && MessageBox.Show(this, $"The SBOM is not BSI TR-03183-2 conformant ({r.Required} required-field findings). Register anyway?",
+                "Release", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        try
+        {
+            CycloneDxWriter.Write(_inv, _sbomPath);
+            _triage?.Save();
+            var version = N(RelVersion) ?? _inv.Root.Version;
+            string? correction = null;
+            if (reg.Find(_inv.Root.Name, version ?? "") != null)
+            {
+                if (MessageBox.Show(this, "This version is already registered. SBOMs are immutable per version; record this as a correction (old file is kept)?",
+                        "Release", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                correction = "corrected via GUI";
+            }
+            var entry = reg.Add(_sbomPath, null, version, N(RelSupportEnd), null, correction, null);
+            MonitorLog.AppendText($"Registered {entry.Product} {entry.Version} → {reg.SbomPath(entry)}\n");
+            RefreshRegistry();
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Release", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private async void OnMonitor(object sender, RoutedEventArgs e)
+    {
+        var reg = OpenRegistry(); if (reg == null) return;
+        if (!await EnsureDbAsync()) return;
+        var db = _db!;
+        MonitorLog.Clear();
+        Status("Monitoring releases…");
+        var results = await Task.Run(() => ReleaseMonitor.Run(reg, db, false, l => Dispatcher.InvokeAsync(() => MonitorLog.AppendText(l + "\n"))));
+        MonitorLog.AppendText("\n" + ReleaseMonitor.ToText(results, db));
+        var exploited = results.Sum(r => r.NewExploited.Count);
+        Status($"Monitor finished: {results.Count} releases, {exploited} new exploited");
+        if (exploited > 0)
+            MessageBox.Show(this, $"{exploited} NEW actively exploited vulnerabilities affect registered releases.\n\nAssess them now. If a product is affected, CRA Art. 14 requires an early warning to the ENISA Single Reporting Platform within 24 hours.",
+                "Actively exploited vulnerabilities", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private void OnVerifyRegistry(object sender, RoutedEventArgs e)
+    {
+        var reg = OpenRegistry(); if (reg == null) return;
+        var bad = reg.Releases.Where(x => !reg.VerifyIntegrity(x)).ToList();
+        MonitorLog.AppendText(bad.Count == 0 ? $"All {reg.Releases.Count} archived SBOMs unchanged.\n" : string.Concat(bad.Select(b => $"INTEGRITY FAILURE: {b.Product} {b.Version}\n")));
+    }
+
+    private async void OnOpenRelease(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (ReleaseGrid.SelectedItem is not ReleaseEntry r) return;
+        var reg = OpenRegistry(); if (reg == null) return;
+        await OpenSbomAsync(reg.SbomPath(r));
+        _triage = TriageStore.Load(reg.TriagePath(r));
+    }
+
     // ================================================================== help
 
     private void OnHelpDb(object sender, RoutedEventArgs e) => MessageBox.Show(this,
@@ -607,6 +825,205 @@ public partial class MainWindow : Window
         $"WinSbom {typeof(Inventory).Assembly.GetName().Version?.ToString(3)}\n\nOffline SBOM generator for Windows equipment PCs, including Beckhoff TwinCAT.\n" +
         "Output: CycloneDX 1.6 JSON, VEX, CSV, HTML.\n\nThe scan does not use the network.",
         "About WinSbom", MessageBoxButton.OK, MessageBoxImage.Information);
+
+    // ================================================================== CSAF / gate
+
+    private void OnExportCsafVex(object sender, RoutedEventArgs e) => ExportCsaf("csaf_vex", ".vex.csaf.json");
+    private void OnExportCsafAdvisory(object sender, RoutedEventArgs e) => ExportCsaf("csaf_security_advisory", ".advisory.csaf.json");
+
+    private void ExportCsaf(string category, string suffix)
+    {
+        if (_inv == null || !RequireFindings()) return;
+        var path = AskSave("CSAF JSON (*.json)|*.json", Stem() + suffix);
+        if (path == null) return;
+        CsafWriter.Write(path, _inv, _findings, _triage, _cfg, new CsafWriter.Options { Category = category });
+        Status("Exported " + path);
+    }
+
+    private void OnGate(object sender, RoutedEventArgs e)
+    {
+        if (_triage == null || _findings.Count == 0 && _db == null) { MessageBox.Show(this, "Run 'Check vulnerabilities' first.", "WinSbom"); return; }
+        var g = ReleaseGate.Evaluate(_findings, _triage);
+        MessageBox.Show(this, g.Passed
+                ? "PASSED – no open, exploited or affected high/critical findings.\n\nCRA Annex I Part I (2)(a): no known exploitable vulnerabilities."
+                : $"FAILED – {g.Reasons.Count} reasons:\n\n" + string.Join("\n", g.Reasons.Take(25).Select(r => "• " + r)) + (g.Reasons.Count > 25 ? "\n…" : ""),
+            "Release gate", MessageBoxButton.OK, g.Passed ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    // ================================================================== compliance
+
+    private void LoadConfigIntoForm()
+    {
+        try { _cfg = WinSbomConfig.Load(); } catch { _cfg = new WinSbomConfig(); }
+        _cfgPath = _cfg.LoadedFrom ?? WinSbomConfig.UserConfigPath;
+        CfgPath.Text = (_cfg.LoadedFrom != null ? "Loaded from " : "Will be saved to ") + _cfgPath;
+        CfgCreatorName.Text = _cfg.SbomCreator.Name ?? ""; CfgCreatorEmail.Text = _cfg.SbomCreator.Email ?? ""; CfgCreatorUrl.Text = _cfg.SbomCreator.Url ?? "";
+        CfgProductName.Text = _cfg.Product.Name ?? ""; CfgManufacturer.Text = _cfg.Product.Manufacturer ?? ""; CfgProductUrl.Text = _cfg.Product.Url ?? "";
+        CfgSecContact.Text = _cfg.Product.SecurityContact ?? ""; CfgSecTxt.Text = _cfg.Product.SecurityTxt ?? ""; CfgCvd.Text = _cfg.Product.CvdPolicy ?? "";
+        CfgSupportEnd.Text = _cfg.Product.SupportEnd ?? ""; CfgOwnLicence.Text = _cfg.Licences.OwnSoftware ?? ""; CfgRefPrefix.Text = _cfg.Licences.LicenseRefPrefix ?? "";
+        CfgCsafPrefix.Text = _cfg.Csaf.TrackingPrefix ?? "";
+        RelSupportEnd.Text = _cfg.Product.SupportEnd ?? "";
+    }
+
+    private static string? N(TextBox t) => string.IsNullOrWhiteSpace(t.Text) ? null : t.Text.Trim();
+
+    private void OnSaveConfig(object sender, RoutedEventArgs e)
+    {
+        _cfg.SbomCreator.Name = N(CfgCreatorName); _cfg.SbomCreator.Email = N(CfgCreatorEmail); _cfg.SbomCreator.Url = N(CfgCreatorUrl);
+        _cfg.Product.Name = N(CfgProductName); _cfg.Product.Manufacturer = N(CfgManufacturer); _cfg.Product.Url = N(CfgProductUrl);
+        _cfg.Product.SecurityContact = N(CfgSecContact); _cfg.Product.SecurityTxt = N(CfgSecTxt); _cfg.Product.CvdPolicy = N(CfgCvd);
+        _cfg.Product.SupportEnd = N(CfgSupportEnd); _cfg.Licences.OwnSoftware = N(CfgOwnLicence); _cfg.Licences.LicenseRefPrefix = N(CfgRefPrefix);
+        _cfg.Csaf.TrackingPrefix = N(CfgCsafPrefix);
+        _cfg.Csaf.PublisherName ??= _cfg.Product.Manufacturer ?? _cfg.SbomCreator.Name;
+        _cfg.Csaf.PublisherNamespace ??= _cfg.SbomCreator.Url ?? _cfg.Product.Url;
+        try { _cfg.Save(_cfgPath); CfgPath.Text = "Saved to " + _cfgPath; Status("Configuration saved"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Cannot save configuration", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private void OnOpenConfig(object sender, RoutedEventArgs e)
+    {
+        var p = AskOpen("winsbom.json|*.json");
+        if (p == null) return;
+        try { _cfg = WinSbomConfig.Load(p); _cfgPath = p; } catch (Exception ex) { MessageBox.Show(this, ex.Message, "WinSbom"); return; }
+        var keep = _cfg; LoadFormFrom(keep);
+    }
+
+    private void LoadFormFrom(WinSbomConfig cfg)
+    {
+        CfgPath.Text = "Loaded from " + _cfgPath;
+        CfgCreatorName.Text = cfg.SbomCreator.Name ?? ""; CfgCreatorEmail.Text = cfg.SbomCreator.Email ?? ""; CfgCreatorUrl.Text = cfg.SbomCreator.Url ?? "";
+        CfgProductName.Text = cfg.Product.Name ?? ""; CfgManufacturer.Text = cfg.Product.Manufacturer ?? ""; CfgProductUrl.Text = cfg.Product.Url ?? "";
+        CfgSecContact.Text = cfg.Product.SecurityContact ?? ""; CfgSecTxt.Text = cfg.Product.SecurityTxt ?? ""; CfgCvd.Text = cfg.Product.CvdPolicy ?? "";
+        CfgSupportEnd.Text = cfg.Product.SupportEnd ?? ""; CfgOwnLicence.Text = cfg.Licences.OwnSoftware ?? ""; CfgRefPrefix.Text = cfg.Licences.LicenseRefPrefix ?? "";
+        CfgCsafPrefix.Text = cfg.Csaf.TrackingPrefix ?? "";
+    }
+
+    private void OnEditConfig(object sender, RoutedEventArgs e)
+    {
+        if (!File.Exists(_cfgPath)) OnSaveConfig(sender, e);
+        try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + _cfgPath + "\"") { UseShellExecute = false }); } catch { }
+    }
+
+    private void OnValidate(object sender, RoutedEventArgs e)
+    {
+        if (_inv == null) { MessageBox.Show(this, "Scan or open an SBOM first.", "WinSbom"); return; }
+        ShowCompliance(BsiValidator.Validate(_inv));
+    }
+
+    private async void OnApplyBsi(object sender, RoutedEventArgs e)
+    {
+        if (_inv == null) { MessageBox.Show(this, "Scan or open an SBOM first.", "WinSbom"); return; }
+        var inv = _inv; var cfg = _cfg;
+        Status("Applying BSI profile…");
+        await Task.Run(() =>
+        {
+            inv.MetadataProperties.RemoveAll(m => m.Key is "winsbom:read-spec-version" or "winsbom:contains-vulnerabilities");
+            BsiProfile.Apply(inv, cfg, null);
+        });
+        if (_sbomPath != null && MessageBox.Show(this, "Save the updated SBOM now?", "WinSbom", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+            OnSaveSbom(sender, e);
+        RefreshInventory();
+        ShowCompliance(BsiValidator.Validate(inv));
+        Status("BSI profile applied");
+    }
+
+    private void ShowCompliance(ComplianceReport r)
+    {
+        _compliance = r;
+        ComplianceSummary.Text = $"{r.Profile}: {(r.Conformant ? "CONFORMANT" : "NOT CONFORMANT")} – {r.Components} components, {r.Required} required-field findings."
+            + string.Concat(r.Issues.Where(i => i.ComponentRef == null).Select(i => $"\n• SBOM: {i.Field} – {i.Message}"));
+        ComplianceFields.ItemsSource = r.Summary().Select(x => new FieldSummaryRow(x.Level.ToString(), x.Field, x.Count)).ToList();
+        ComplianceIssues.ItemsSource = r.Issues.Where(i => i.Level != IssueLevel.Info).ToList();
+    }
+
+    private void OnExportComplianceCsv(object sender, RoutedEventArgs e)
+    {
+        if (_inv == null) return;
+        _compliance ??= BsiValidator.Validate(_inv);
+        var path = AskSave("CSV (*.csv)|*.csv", Stem() + ".bsi-issues.csv");
+        if (path == null) return;
+        BsiValidator.WriteCsv(_compliance, path);
+        Status("Exported " + path);
+    }
+
+    // ================================================================== releases
+
+    private void OnBrowseRegistry(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "Release registry folder (file share or git working copy)" };
+        if (dlg.ShowDialog(this) == true) { RegistryPath.Text = dlg.FolderName; RefreshRegistry(); }
+    }
+
+    private void OnRefreshRegistry(object sender, RoutedEventArgs e) => RefreshRegistry();
+
+    private ReleaseRegistry? OpenRegistry()
+    {
+        if (string.IsNullOrWhiteSpace(RegistryPath.Text)) { MessageBox.Show(this, "Choose a registry folder first.", "WinSbom"); return null; }
+        try { return ReleaseRegistry.Open(RegistryPath.Text.Trim()); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Registry"); return null; }
+    }
+
+    private void RefreshRegistry()
+    {
+        try { ReleaseGrid.ItemsSource = ReleaseRegistry.Open(RegistryPath.Text.Trim()).Releases.ToList(); } catch { }
+    }
+
+    private void OnRegisterRelease(object sender, RoutedEventArgs e)
+    {
+        if (_inv == null || _sbomPath == null) { MessageBox.Show(this, "Scan or open (and save) an SBOM first.", "WinSbom"); return; }
+        var reg = OpenRegistry(); if (reg == null) return;
+        var r = BsiValidator.Validate(_inv);
+        if (!r.Conformant && MessageBox.Show(this, $"The SBOM is not BSI TR-03183-2 conformant ({r.Required} required-field findings). Register anyway?",
+                "Release", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        try
+        {
+            CycloneDxWriter.Write(_inv, _sbomPath);
+            _triage?.Save();
+            var version = N(RelVersion) ?? _inv.Root.Version;
+            string? correction = null;
+            if (reg.Find(_inv.Root.Name, version ?? "") != null)
+            {
+                if (MessageBox.Show(this, "This version is already registered. SBOMs are immutable per version; record this as a correction (old file is kept)?",
+                        "Release", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                correction = "corrected via GUI";
+            }
+            var entry = reg.Add(_sbomPath, null, version, N(RelSupportEnd), null, correction, null);
+            MonitorLog.AppendText($"Registered {entry.Product} {entry.Version} → {reg.SbomPath(entry)}\n");
+            RefreshRegistry();
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Release", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private async void OnMonitor(object sender, RoutedEventArgs e)
+    {
+        var reg = OpenRegistry(); if (reg == null) return;
+        if (!await EnsureDbAsync()) return;
+        var db = _db!;
+        MonitorLog.Clear();
+        Status("Monitoring releases…");
+        var results = await Task.Run(() => ReleaseMonitor.Run(reg, db, false, l => Dispatcher.InvokeAsync(() => MonitorLog.AppendText(l + "\n"))));
+        MonitorLog.AppendText("\n" + ReleaseMonitor.ToText(results, db));
+        var exploited = results.Sum(r => r.NewExploited.Count);
+        Status($"Monitor finished: {results.Count} releases, {exploited} new exploited");
+        if (exploited > 0)
+            MessageBox.Show(this, $"{exploited} NEW actively exploited vulnerabilities affect registered releases.\n\nAssess them now. If a product is affected, CRA Art. 14 requires an early warning to the ENISA Single Reporting Platform within 24 hours.",
+                "Actively exploited vulnerabilities", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private void OnVerifyRegistry(object sender, RoutedEventArgs e)
+    {
+        var reg = OpenRegistry(); if (reg == null) return;
+        var bad = reg.Releases.Where(x => !reg.VerifyIntegrity(x)).ToList();
+        MonitorLog.AppendText(bad.Count == 0 ? $"All {reg.Releases.Count} archived SBOMs unchanged.\n" : string.Concat(bad.Select(b => $"INTEGRITY FAILURE: {b.Product} {b.Version}\n")));
+    }
+
+    private async void OnOpenRelease(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (ReleaseGrid.SelectedItem is not ReleaseEntry r) return;
+        var reg = OpenRegistry(); if (reg == null) return;
+        await OpenSbomAsync(reg.SbomPath(r));
+        _triage = TriageStore.Load(reg.TriagePath(r));
+    }
 
     // ================================================================== helpers
 
@@ -639,6 +1056,7 @@ public sealed class Settings
     public string OutputDir { get; set; } = "";
     public List<string> ExtraPaths { get; set; } = new();
     public List<string> SourcePaths { get; set; } = new();
+    public string? RegistryPath { get; set; }
 
     private static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinSbom", "settings.json");
 

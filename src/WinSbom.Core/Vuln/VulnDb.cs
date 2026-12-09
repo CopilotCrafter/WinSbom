@@ -52,6 +52,42 @@ public sealed class VulnDb
         File.Move(tmp, path, true);
     }
 
+    /// <summary>Subset of the database relevant to the given SBOMs (small enough for the HTML viewer or e-mail).</summary>
+    public VulnDb Extract(IEnumerable<Model.Inventory> inventories)
+    {
+        var sub = new VulnDb { Created = Created, Sources = Sources.ToList(), Csaf = Csaf.ToList() };
+        var looseIdx = Cpe.Keys.GroupBy(k => Util.Cpe.LooseKey(k[(k.IndexOf(':') + 1)..])).ToDictionary(g => g.Key, g => g.ToList());
+        foreach (var c in inventories.SelectMany(i => i.Components))
+        {
+            var parts = Util.Cpe.Parse(c.Cpe);
+            if (parts != null)
+            {
+                var key = (Util.Cpe.Unescape(parts[3]) + ":" + Util.Cpe.Unescape(parts[4])).ToLowerInvariant();
+                if (Cpe.TryGetValue(key, out var rules)) sub.Cpe[key] = rules;
+                if (looseIdx.TryGetValue(Util.Cpe.LooseKey(parts[4]), out var keys))
+                    foreach (var k in keys) sub.Cpe[k] = Cpe[k];
+            }
+            if (Util.Purl.Parse(c.Purl) is { } p)
+            {
+                var key = p.Type switch
+                {
+                    "nuget" => VulnDbBuilder.OsvKey("NuGet", p.Name),
+                    "npm" => VulnDbBuilder.OsvKey("npm", p.Namespace != null ? p.Namespace + "/" + p.Name : p.Name),
+                    "pypi" => VulnDbBuilder.OsvKey("PyPI", p.Name),
+                    "maven" => p.Namespace != null ? VulnDbBuilder.OsvKey("Maven", p.Namespace + ":" + p.Name) : null,
+                    _ => null,
+                };
+                if (key != null && Osv.TryGetValue(key, out var o)) sub.Osv[key] = o;
+            }
+        }
+        var ids = new HashSet<string>(sub.Cpe.Values.SelectMany(r => r).Select(r => r.Cve)
+            .Concat(sub.Osv.Values.SelectMany(r => r).SelectMany(r => (r.Aliases ?? new()).Append(r.Id)))
+            .Concat(sub.Csaf.Select(a => a.Id)), StringComparer.OrdinalIgnoreCase);
+        foreach (var id in ids) if (Cves.TryGetValue(id, out var info)) sub.Cves[id] = info;
+        sub.Sources.Add(new VulnSource { Name = "extract", Records = sub.Cves.Count, Detail = "subset for specific SBOMs" });
+        return sub;
+    }
+
     public string Describe() =>
         $"created {Created:yyyy-MM-dd HH:mm} UTC; {Cves.Count:N0} CVEs, {Cpe.Count:N0} CPE products, {Osv.Count:N0} packages, {Csaf.Count:N0} vendor advisories; " +
         string.Join(", ", Sources.Select(s => $"{s.Name}: {s.Records:N0}"));
@@ -73,6 +109,10 @@ public sealed class CveInfo
     [JsonPropertyName("p")] public string? Published { get; set; }
     [JsonPropertyName("kev")] public bool Kev { get; set; }
     [JsonPropertyName("kevd")] public string? KevDateAdded { get; set; }
+    /// <summary>Marked as exploited in the ENISA European Vulnerability Database (EU KEV is synchronised into EUVD).</summary>
+    [JsonPropertyName("euk")] public bool EuExploited { get; set; }
+    [JsonPropertyName("euvd")] public string? EuvdId { get; set; }
+    [JsonPropertyName("epss")] public double? Epss { get; set; }
 }
 
 public sealed class CpeRule

@@ -8,7 +8,12 @@ Offline SBOM generator for Windows equipment PCs, including Beckhoff TwinCAT 3, 
 
 ## Download
 
-Ready-to-run executables (no install, no .NET needed) are on the **[latest](../../releases/tag/latest)** release. It is rebuilt on every push to `main`:
+Ready-to-run executables (no install, no .NET needed):
+
+* **Versioned releases** (`v1.1.0`, …) are on the [Releases](../../releases) page. The build creates one automatically when the `<Version>` in `Directory.Build.props` changes.
+* The rolling **[latest](../../releases/tag/latest)** pre-release is rebuilt on every push to `main`.
+
+Each release contains:
 
 * `WinSbom.exe` is the GUI.
 * `WinSbomCli.exe` is the command line.
@@ -124,7 +129,7 @@ dotnet publish src/WinSbom.Cli -c Release -r win-x64 --self-contained -p:Publish
 pwsh tests/selftest.ps1 -Cli out/WinSbomCli.exe
 ```
 
-The `build` workflow does all of this on every push. The finished exes are in the **WinSbom-win-x64** artifact. Pushing a `v*` tag creates a release zip.
+The `build` workflow does all of this on every push. The finished exes are in the **WinSbom-win-x64** artifact and on the `latest` pre-release. To publish a new version, bump `<Version>` in `Directory.Build.props` and push to `main`; the workflow then creates the `vX.Y.Z` release. Pushing a `v*` tag works too.
 
 The core library has no NuGet dependencies, so it builds without internet access. `WinSbom.Core` and the CLI also build and run on Linux; there only the deep and folder scans are active, which is useful for checking SBOMs.
 

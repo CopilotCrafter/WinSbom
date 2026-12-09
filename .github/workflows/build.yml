@@ -95,16 +95,12 @@ jobs:
           if ($LASTEXITCODE -eq 0) { Write-Host "Release $tag already exists"; $global:LASTEXITCODE = 0; exit 0 }
           $zip = "WinSbom-$tag-win-x64.zip"
           Compress-Archive -Path out/pkg/* -DestinationPath $zip -Force
-          $notes = @"
-          WinSbom $ver
-
-          * WinSbom.exe: GUI (WPF)
-          * WinSbomCli.exe: command line
-          * $zip: both + README
-
-          Self-contained win-x64, no installation and no .NET runtime needed.
-          Offline vulnerability database: see the 'vulndb' release (rebuilt weekly).
-          "@
+          $notes = "WinSbom $ver`n`n" +
+                   "* WinSbom.exe - GUI (WPF)`n" +
+                   "* WinSbomCli.exe - command line`n" +
+                   "* ${zip} - both + README`n`n" +
+                   "Self-contained win-x64: no installation and no .NET runtime needed.`n" +
+                   "Offline vulnerability database: see the 'vulndb' release (rebuilt weekly)."
           gh release create $tag $zip out/pkg/WinSbom.exe out/pkg/WinSbomCli.exe --target ${{ github.sha }} --title "WinSbom $ver" --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { exit 1 }
 

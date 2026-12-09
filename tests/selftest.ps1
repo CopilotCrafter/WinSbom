@@ -69,9 +69,9 @@ Assert (($v.vulnerabilities | Where-Object { $_.id -eq 'CVE-0000-0001' }).analys
 # git cannot store nested .git entries, so the submodule metadata is created here
 $cpp = Join-Path $fx 'src/cpp'
 New-Item -ItemType Directory -Force (Join-Path $cpp '.git/modules/extern/open62541') | Out-Null
-Set-Content -NoNewline (Join-Path $cpp 'extern/open62541/.git') "gitdir: ../../.git/modules/extern/open62541`n"
-Set-Content -NoNewline (Join-Path $cpp '.git/modules/extern/open62541/HEAD') "4a1c2a3e1b0f5d6c7e8f9a0b1c2d3e4f5a6b7c8d`n"
-Set-Content -NoNewline (Join-Path $cpp '.git/modules/extern/open62541/packed-refs') "# pack-refs with: peeled fully-peeled sorted`n4a1c2a3e1b0f5d6c7e8f9a0b1c2d3e4f5a6b7c8d refs/tags/v1.3.8`n"
+[IO.File]::WriteAllText((Join-Path $cpp 'extern/open62541/.git'), "gitdir: ../../.git/modules/extern/open62541`n")
+[IO.File]::WriteAllText((Join-Path $cpp '.git/modules/extern/open62541/HEAD'), "4a1c2a3e1b0f5d6c7e8f9a0b1c2d3e4f5a6b7c8d`n")
+[IO.File]::WriteAllText((Join-Path $cpp '.git/modules/extern/open62541/packed-refs'), "# pack-refs with: peeled fully-peeled sorted`n4a1c2a3e1b0f5d6c7e8f9a0b1c2d3e4f5a6b7c8d refs/tags/v1.3.8`n")
 
 $srcSbom = Join-Path $out 'source.cdx.json'
 Assert ((Run @('source', (Join-Path $fx 'src'), '--out', $srcSbom, '--version', '1.3.0', '--quiet')) -eq 0) 'source scan exits 0'

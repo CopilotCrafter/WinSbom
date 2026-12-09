@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="UserMacros">
+    <ThirdPartyDir>$(SolutionDir)ThirdParty\</ThirdPartyDir>
+    <OpenCVDir>$(ThirdPartyDir)opencv-4.5.1\build\</OpenCVDir>
+    <BoostDir>$(ThirdPartyDir)boost_1_82_0\</BoostDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(OpenCVDir)include;$(BoostDir);$(ThirdPartyDir)OpenSSL\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(OpenCVDir)x64\vc15\lib;$(BoostDir)lib64-msvc-14.3;$(ThirdPartyDir)OpenSSL\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

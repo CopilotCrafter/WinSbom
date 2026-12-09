@@ -50,6 +50,8 @@ The offline vulnerability database is on the **[vulndb](../../releases/tag/vulnd
 
 **C / C++**
 
+Build output (`x64/Release`, `Debug`, CMake build trees) is recognised and skipped; folders with those names that contain projects are still scanned.
+
 | Source | What is read |
 |---|---|
 | vcpkg | `vcpkg.json`: dependencies, `overrides`, baseline. Plus the installed status database (`vcpkg_installed/vcpkg/status`) for the exact resolved versions, triplets and port dependencies. |
@@ -57,7 +59,9 @@ The offline vulnerability database is on the **[vulndb](../../releases/tag/vulnd
 | CMake | `FetchContent_Declare`, `ExternalProject_Add`, `CPMAddPackage` (with tag or URL version and a GitHub purl), and `find_package` (declared; version resolved by vcpkg/Conan or headers). |
 | Git submodules | `.gitmodules` plus the checked-out commit and tag, read straight from `.git` (no git needed). |
 | Vendored libraries | Copied-in libraries are recognised by their own version headers: zlib, OpenSSL, SQLite, curl, libpng, expat, libxml2, Boost, nlohmann/json, fmt, spdlog, zstd, lz4, pugixml, tinyxml2, mbedTLS, open62541, libjpeg-turbo, protobuf, libssh/libssh2, PCRE2, libzip, libarchive, nghttp2, libuv, c-ares, libevent, FreeType, ICU, jsoncpp, libmodbus, Qt, xz, RapidJSON, Mosquitto, cJSON, HDF5, gSOAP. |
-| `.vcxproj` | Configuration type, toolset, linked `.lib` files, native NuGet imports. |
+| `.vcxproj` (plain Visual Studio C++) | Follows **property sheets** (`.props`) and resolves `$(SolutionDir)`, `$(ProjectDir)`, user macros and environment variables (`$(BOOST_ROOT)` …). Every **include / library directory** is traced back to its library folder (`ThirdParty\opencv-4.5.1\build\x64\vc15\lib` → opencv). **Linked `.lib` files** and `#pragma comment(lib)` are mapped to their library (`opencv_world451.lib` → opencv 4.5.1, `libboost_*-1_82` → boost 1.82). Windows SDK and CRT libraries are listed separately. Also records the MSVC toolset, Windows SDK, MFC/ATL, runtime library and native NuGet imports. |
+| Third-party folders | Every library under `ThirdParty/`, `3rdparty/`, `external/`, `extern/`, `vendor/`, `deps/`, `contrib/` … becomes one component. The version comes from its version header, a generic `*_VERSION "x.y.z"` macro, the folder name (`boost_1_82_0`), `VERSION` files, `CMakeLists project()`/`configure.ac`, or a bundled DLL's version resource. |
+| `#include` usage | The project's own sources are scanned for `#include`s of about 50 known libraries, so a library the code uses is listed even when it's installed outside the repo; its version then shows as unknown. |
 
 About 50 well-known C/C++ libraries are mapped to their NVD vendor/product, so they are checked for CVEs with **high** confidence.
 

@@ -1,0 +1,1 @@
+# define OPENSSL_VERSION_TEXT "OpenSSL 1.1.1k  25 Mar 2021"

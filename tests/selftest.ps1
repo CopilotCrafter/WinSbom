@@ -94,6 +94,22 @@ Assert (@($sf | Where-Object { $_.Id -eq 'CVE-2022-37434' -and $_.Confidence -eq
 Assert (@($sf | Where-Object { $_.Id -eq 'CVE-2024-30105' }).Count -eq 1) 'System.Text.Json 8.0.0 from packages.lock.json matched'
 Assert (@($sf | Where-Object { $_.Id -in 'CVE-2023-0286', 'CVE-2022-35737', 'CVE-2023-38545' }).Count -eq 0) 'fixed versions (openssl 3.0.8, sqlite 3.39.2, curl 8.4.0) not reported'
 
+# 5b. plain Visual Studio C++ solution (property sheets, include/lib dirs, linked libs, #include usage)
+$vsSbom = Join-Path $out 'vsnative.cdx.json'
+Assert ((Run @('source', (Join-Path $fx 'src/vsnative'), '--out', $vsSbom, '--quiet')) -eq 0) 'vcxproj source scan exits 0'
+$vs = Get-Content $vsSbom -Raw | ConvertFrom-Json
+function HasLib($n, $v) { @($vs.components | Where-Object { $_.name -eq $n -and $_.version -eq $v }).Count -ge 1 }
+Assert (HasLib 'opencv' '4.5.1') 'opencv 4.5.1 from include dir via property sheet'
+Assert (HasLib 'boost' '1.82.0') 'boost 1.82.0 from boost_1_82_0 folder'
+Assert (HasLib 'openssl' '1.1.1k') 'openssl 1.1.1k from opensslv.h'
+Assert (HasLib 'VendorMotion' '2.3.1') 'vendor SDK version from header macro'
+Assert (HasLib 'Windows SDK' '10.0.22621.0') 'Windows SDK version'
+Assert (@($vs.components | Where-Object { $_.name -eq 'libmodbus' }).Count -eq 1) '#include <modbus.h> reported as used library'
+Assert (@($vs.components | Where-Object { $_.name -like 'lib64-msvc*' -or $_.name -eq 'Machine.obj' }).Count -eq 0) 'no layout folders / build output as components'
+$vj = Join-Path $out 'vs-findings.json'
+Run @('check', $vsSbom, '--db', $db, '--json', $vj) | Out-Null
+Assert (@(Get-Content $vj -Raw | ConvertFrom-Json | Where-Object { $_.Id -eq 'CVE-2021-3711' -and $_.Confidence -eq 'High' }).Count -eq 1) 'openssl 1.1.1k matched CVE-2021-3711 (letter-suffix versions)'
+
 # 6. diff
 $d = Join-Path $out 'diff.json'
 Assert ((Run @('diff', $w, $sbom, '--format', 'json', '--out', $d)) -eq 0) 'diff exits 0'

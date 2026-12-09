@@ -32,7 +32,9 @@ internal sealed class DotNetSource
             var rel = m.Groups[2].Value.Replace('\\', Path.DirectorySeparatorChar);
             if (!Regex.IsMatch(rel, @"\.(cs|vb|fs|vcx)proj$", RegexOptions.IgnoreCase)) continue;
             var full = Path.GetFullPath(Path.Combine(dir, rel));
-            if (File.Exists(full)) comp.AddDependency(_s.Project(full).BomRef);
+            if (!File.Exists(full)) continue;
+            comp.AddDependency(_s.Project(full).BomRef);
+            _s.ProjectSolutionDir.TryAdd(full, dir);
         }
         _s.SolutionRefs.Add(comp.BomRef);
     }
@@ -55,19 +57,12 @@ internal sealed class DotNetSource
         proj.SetProperty("winsbom:output-type", P("OutputType") ?? P("ConfigurationType"));
         if (isCpp)
         {
-            proj.SetProperty("winsbom:platform-toolset", P("PlatformToolset"));
             proj.SetProperty("winsbom:language", "C++");
-            var ct = P("ConfigurationType");
+            var ct = P("ConfigurationType") ?? doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "ConfigurationType")?.Value;
             if (ct is "DynamicLibrary" or "StaticLibrary") proj.Type = ComponentTypes.Library;
-            var libs = doc.Descendants().Where(e => e.Name.LocalName == "AdditionalDependencies")
-                .SelectMany(e => e.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                .Where(l => !l.StartsWith("%(") && l.EndsWith(".lib", StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (libs.Count > 0) proj.SetProperty("winsbom:linked-libraries", string.Join(";", libs));
-            foreach (var lib in libs)
-            {
-                var known = KnownLibraries.Find(Path.GetFileNameWithoutExtension(lib).Replace("lib", "", StringComparison.OrdinalIgnoreCase));
-                if (known != null) proj.AddProperty("winsbom:links-known-library", known.Name);
-            }
+            proj.SetProperty("winsbom:output-type", ct);
+            try { _s.MsBuild.Enrich(proj, doc, projFile, props); }
+            catch (Exception ex) { _s.Log($"[source-scan] {projFile}: {ex.Message}"); }
         }
         else
         {

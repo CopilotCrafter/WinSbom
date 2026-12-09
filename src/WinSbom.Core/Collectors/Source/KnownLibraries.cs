@@ -71,6 +71,11 @@ public static class KnownLibraries
         Add("hdf5", "hdfgroup", "hdf5");
         Add("cjson", "cjson_project", "cjson");
         Add("gsoap", "genivia", "gsoap");
+        Add("zeromq", "zeromq", "libzmq", "libzmq", "zmq", "cppzmq");
+        Add("googletest", "google", "googletest", "gtest", "gmock", "gtest_main");
+        Add("eigen", "eigen", "eigen", "eigen3");
+        Add("libserialport", "sigrok", "libserialport");
+        Add("tbb", "intel", "threading_building_blocks", "onetbb", "tbb12");
     }
 
     /// <summary>Finds a known library by package/target name ("boost-asio" maps to boost, "OpenSSL::SSL" to openssl).</summary>
@@ -119,6 +124,7 @@ public static class KnownLibraries
         new("png.h", "libpng", t => Str(t, "PNG_LIBPNG_VER_STRING")),
         new("expat.h", "expat", t => Parts(t, "XML_MAJOR_VERSION", "XML_MINOR_VERSION", "XML_MICRO_VERSION")),
         new("xmlversion.h", "libxml2", t => Str(t, "LIBXML_DOTTED_VERSION")),
+        new("version.hpp", "opencv", t => Parts(t, "CV_VERSION_MAJOR", "CV_VERSION_MINOR", "CV_VERSION_REVISION")),
         new("version.hpp", "boost", t => Num(t, "BOOST_VERSION") is { } v && v > 100000 ? $"{v / 100000}.{v / 100 % 1000}.{v % 100}" : null),
         new("json.hpp", "nlohmann-json", t => Parts(t, "NLOHMANN_JSON_VERSION_MAJOR", "NLOHMANN_JSON_VERSION_MINOR", "NLOHMANN_JSON_VERSION_PATCH")),
         new("core.h", "fmt", t => Num(t, "FMT_VERSION") is { } v ? $"{v / 10000}.{v / 100 % 100}.{v % 100}" : null),
@@ -154,6 +160,8 @@ public static class KnownLibraries
         new("rapidjson.h", "rapidjson", t => Parts(t, "RAPIDJSON_MAJOR_VERSION", "RAPIDJSON_MINOR_VERSION", "RAPIDJSON_PATCH_VERSION")),
         new("MQTTAsync.h", "paho-mqtt", _ => null),
         new("mosquitto.h", "mosquitto", t => Parts(t, "LIBMOSQUITTO_MAJOR", "LIBMOSQUITTO_MINOR", "LIBMOSQUITTO_REVISION")),
+        new("zmq.h", "zeromq", t => Parts(t, "ZMQ_VERSION_MAJOR", "ZMQ_VERSION_MINOR", "ZMQ_VERSION_PATCH")),
+        new("Macros.h", "eigen", t => Parts(t, "EIGEN_WORLD_VERSION", "EIGEN_MAJOR_VERSION", "EIGEN_MINOR_VERSION")),
         new("cJSON.h", "cjson", t => Parts(t, "CJSON_VERSION_MAJOR", "CJSON_VERSION_MINOR", "CJSON_VERSION_PATCH")),
         new("H5public.h", "hdf5", t => Parts(t, "H5_VERS_MAJOR", "H5_VERS_MINOR", "H5_VERS_RELEASE")),
         new("stdsoap2.h", "gsoap", t => Regex.Match(t, @"#\s*define\s+GSOAP_VERSION\s+(\d+)") is { Success: true } m && m.Groups[1].Value.Length >= 5

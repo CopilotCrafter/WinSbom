@@ -361,6 +361,7 @@ internal sealed class CppSource
 
     public void Header(string file)
     {
+        if (_s.Libs.Lookup(Path.GetDirectoryName(file)!) != null) return; // inside a library folder already listed
         var fn = Path.GetFileName(file);
         string text;
         try

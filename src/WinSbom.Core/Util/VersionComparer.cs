@@ -46,6 +46,8 @@ public sealed class VersionComparer : IComparer<string?>
     {
         var dash = v.IndexOf('-');
         if (dash > 0) return (v[..dash], v[(dash + 1)..]);
+        // OpenSSL-style patch letters (1.1.1k) are releases, not pre-releases
+        if (Regex.IsMatch(v, @"^\d+(\.\d+)*[a-zA-Z]$")) return (v, null);
         // PEP 440 / maven style: 1.2.3rc1, 1.2.3.beta1
         var m = Regex.Match(v, @"^([\d.]+)[._]?(" + string.Join('|', PreReleaseTags) + @")(.*)$", RegexOptions.IgnoreCase);
         if (m.Success) return (m.Groups[1].Value.TrimEnd('.'), m.Groups[2].Value + m.Groups[3].Value);
@@ -59,6 +61,9 @@ public sealed class VersionComparer : IComparer<string?>
         var n = Math.Max(a.Count, b.Count);
         for (var i = 0; i < n; i++)
         {
+            // a missing segment is 0 against a number, and older than a letter suffix (1.1.1 < 1.1.1k)
+            if (i >= a.Count && !IsNum(b[i])) return -1;
+            if (i >= b.Count && !IsNum(a[i])) return 1;
             var ta = i < a.Count ? a[i] : "0";
             var tb = i < b.Count ? b[i] : "0";
             var na = IsNum(ta); var nb = IsNum(tb);

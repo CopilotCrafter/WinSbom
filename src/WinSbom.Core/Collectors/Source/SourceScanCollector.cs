@@ -17,6 +17,11 @@ internal sealed class SourceContext
     public HashSet<string> Handled { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> ConanLocked { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> Submodules { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> ProjectSolutionDir { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ThirdPartyLibs Libs { get; set; } = null!;
+    public CppMsBuild MsBuild { get; set; } = null!;
+
+    public string? SolutionDirFor(string projFile) => ProjectSolutionDir.GetValueOrDefault(Path.GetFullPath(projFile));
 
     public void Log(string s) => Ctx.Log(s);
 
@@ -63,8 +68,34 @@ public sealed class SourceScanCollector : ICollector
     private static readonly HashSet<string> SkipDirs = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".vs", ".vscode", ".idea", "bin", "obj", "node_modules", "packages", "TestResults",
-        "vcpkg_installed", "buildtrees", "downloads", "build", "out", "x64", "x86", "Debug", "Release", "ipch", "_deps",
+        "vcpkg_installed", "buildtrees", "downloads", "ipch", "_deps", "CMakeFiles",
     };
+
+    /// <summary>Folders that are only skipped when they actually contain build output (they can also hold projects).</summary>
+    private static readonly HashSet<string> MaybeOutput = new(StringComparer.OrdinalIgnoreCase)
+    { "build", "out", "x64", "x86", "Win32", "ARM64", "Debug", "Release", "RelWithDebInfo", "MinSizeRel" };
+
+    private static readonly string[] OutputMarkers = { ".obj", ".pdb", ".ilk", ".idb", ".iobj", ".ipdb", ".lastbuildstate", ".tlog", ".pch", ".exp" };
+    private static readonly string[] ProjectMarkers = { ".sln", ".vcxproj", ".csproj", ".vbproj", ".fsproj" };
+
+    /// <summary>True for build output folders (CMake build trees, MSBuild intermediate/output dirs).</summary>
+    public static bool IsBuildOutput(string dir, string name)
+    {
+        if (SkipDirs.Contains(name) || name.StartsWith("cmake-build-", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!MaybeOutput.Contains(name)) return false;
+        try
+        {
+            if (File.Exists(Path.Combine(dir, "CMakeCache.txt"))) return true;
+            var files = Directory.GetFiles(dir);
+            if (files.Any(f => OutputMarkers.Any(m => f.EndsWith(m, StringComparison.OrdinalIgnoreCase)))) return true;
+            if (Directory.GetDirectories(dir).Any(d => d.EndsWith(".tlog", StringComparison.OrdinalIgnoreCase))) return true;
+            var hasProjects = files.Any(f => ProjectMarkers.Any(m => f.EndsWith(m, StringComparison.OrdinalIgnoreCase))
+                                             || Path.GetFileName(f) is "CMakeLists.txt" or "vcpkg.json" or "conanfile.txt" or "conanfile.py");
+            // Debug/Release/x64 without any project files = output; build/out without markers may hold sources or vcpkg_installed
+            return !hasProjects && name is not ("build" or "out");
+        }
+        catch { return true; }
+    }
 
     private static readonly string[] ProjectExtensions = { ".csproj", ".vbproj", ".fsproj", ".vcxproj" };
 
@@ -100,6 +131,8 @@ public sealed class SourceScanCollector : ICollector
     {
         ctx.Log($"[{Name}] scanning {root}");
         var s = new SourceContext(ctx, root, owner);
+        s.Libs = new ThirdPartyLibs(s);
+        s.MsBuild = new CppMsBuild(s, s.Libs);
         var net = new DotNetSource(s);
         var cpp = new CppSource(s);
 
@@ -120,6 +153,17 @@ public sealed class SourceScanCollector : ICollector
         foreach (var f in files.Where(f => Fn(f).Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase) || Ext(f, ".cmake") && !Fn(f).StartsWith("CPM", StringComparison.OrdinalIgnoreCase)))
             Try(ctx, f, () => cpp.CMake(f));
         foreach (var f in files.Where(f => Fn(f).Equals(".gitmodules", StringComparison.Ordinal))) Try(ctx, f, () => cpp.GitModules(f));
+
+        // Third-party folders (ThirdParty/, external/, 3rdparty/, vendor/ …): one component per library folder
+        var containerLibs = new List<Component>();
+        foreach (var container in ContainerDirs(root, ctx))
+            foreach (var child in SafeDirs(container))
+            {
+                var name = Path.GetFileName(child);
+                if (name.StartsWith('.') || IsBuildOutput(child, name) || s.Submodules.Contains(Path.GetFullPath(child))) continue;
+                Try(ctx, child, () => { if (s.Libs.ForRoot(child, null, "third-party folder " + Path.GetFileName(container)) is { } c) containerLibs.Add(c); });
+            }
+
         foreach (var f in files.Where(f => KnownLibraries.HeaderFileNames.Contains(Fn(f)))) Try(ctx, f, () => cpp.Header(f));
 
         // .NET dependency files in the tree (e.g. published tools checked into the repo)
@@ -131,10 +175,33 @@ public sealed class SourceScanCollector : ICollector
         foreach (var p in s.Projects.Values)
             if (!referenced.Contains(p.BomRef)) owner.AddDependency(p.BomRef);
         foreach (var refId in s.SolutionRefs) owner.AddDependency(refId);
+        // Third-party folders nobody references explicitly still belong to the tree
+        referenced = new HashSet<string>(ctx.Inventory.All.Where(c => c != owner).SelectMany(c => c.DependsOn));
+        foreach (var c in containerLibs.Distinct())
+            if (!referenced.Contains(c.BomRef)) owner.AddDependency(c.BomRef);
 
         var projects = s.Projects.Count + s.CppProjects.Count;
         ctx.Log($"[{Name}] {root}: {projects} projects, {files.Count} manifest files examined");
     }
+
+    private static IEnumerable<string> ContainerDirs(string root, ScanContext ctx)
+    {
+        var q = new Queue<(string, int)>();
+        q.Enqueue((root, 0));
+        while (q.Count > 0)
+        {
+            var (d, depth) = q.Dequeue();
+            foreach (var sub in SafeDirs(d))
+            {
+                var name = Path.GetFileName(sub);
+                if (name.StartsWith('.') || IsBuildOutput(sub, name)) continue;
+                if (ThirdPartyLibs.Containers.Contains(name)) { yield return sub; continue; }
+                if (depth < 4) q.Enqueue((sub, depth + 1));
+            }
+        }
+    }
+
+    private static string[] SafeDirs(string d) { try { return Directory.GetDirectories(d); } catch { return Array.Empty<string>(); } }
 
     private static void Try(ScanContext ctx, string file, Action a)
     {
@@ -168,7 +235,7 @@ public sealed class SourceScanCollector : ICollector
             foreach (var d in dirs)
             {
                 var name = Path.GetFileName(d);
-                if (SkipDirs.Contains(name) || name.StartsWith("cmake-build-", StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsBuildOutput(d, name)) continue;
                 try { if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
                 stack.Push(d);
             }

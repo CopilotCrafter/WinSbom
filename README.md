@@ -7,6 +7,8 @@
 * Records your analysis as **VEX**, in **CSAF 2.0** (the format BSI recommends) and CycloneDX.
 * Archives **one immutable SBOM per release**, monitors released versions, and flags new actively exploited vulnerabilities for CRA Art. 14 reporting.
 
+**Background:** [Official SBOM requirements – overview with explanations and references](docs/SBOM-Requirements.md) (CRA, BSI TR-03183-2, CISA 2026 minimum elements, ENISA, FDA, CERT-In, METI, IEC 62443, SEMI E187/E188/E191; also as [Word](docs/SBOM-Requirements.docx)).
+
 There are three ways to use it:
 
 | | What | Needs |

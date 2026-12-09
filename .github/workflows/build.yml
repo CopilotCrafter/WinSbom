@@ -56,6 +56,21 @@ jobs:
             out/example/
             tests/out/
 
+      - name: Publish rolling "latest" release (main branch)
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path out/pkg/* -DestinationPath WinSbom-win-x64.zip -Force
+          gh release view latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create latest --title "WinSbom (latest build)" --notes "Built automatically from main." --prerelease
+          }
+          gh release upload latest WinSbom-win-x64.zip out/pkg/WinSbom.exe out/pkg/WinSbomCli.exe --clobber
+          gh release edit latest --notes "Built automatically from main at commit ${{ github.sha }} ($(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC). WinSbom.exe = GUI, WinSbomCli.exe = command line. Get the vulnerability database from the 'vulndb' release."
+          $global:LASTEXITCODE = 0
+
       - name: Release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh

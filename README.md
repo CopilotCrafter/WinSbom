@@ -6,6 +6,16 @@ Offline SBOM generator for Windows equipment PCs, including Beckhoff TwinCAT 3, 
 * **Output:** CycloneDX 1.6 JSON, plus VEX, CSV and an HTML report.
 * **Two programs:** `WinSbom.exe` is the WPF GUI and `WinSbomCli.exe` is the command line. Both use the same engine.
 
+## Download
+
+Ready-to-run executables (no install, no .NET needed) are on the **[latest](../../releases/tag/latest)** release. It is rebuilt on every push to `main`:
+
+* `WinSbom.exe` is the GUI.
+* `WinSbomCli.exe` is the command line.
+* `WinSbom-win-x64.zip` contains both plus this README.
+
+The offline vulnerability database is on the **[vulndb](../../releases/tag/vulndb)** release.
+
 ## What is collected
 
 | Area | Source | Notes |

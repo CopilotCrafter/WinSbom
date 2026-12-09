@@ -39,6 +39,18 @@ jobs:
         shell: pwsh
         run: ./tests/selftest.ps1 -Cli out/pkg/WinSbomCli.exe
 
+      - name: GUI smoke test (start, render all tabs, load an SBOM, exit)
+        shell: pwsh
+        run: |
+          $env:WINSBOM_SMOKETEST = '1'
+          $env:WINSBOM_SMOKETEST_SBOM = (Resolve-Path tests/fixtures/windows-like.cdx.json).Path
+          $p = Start-Process -FilePath out/pkg/WinSbom.exe -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'GUI did not exit within 120 s' }
+          $log = Join-Path $env:LOCALAPPDATA 'WinSbom/crash.log'
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.ExitCode -ne 0) { throw "GUI smoke test failed with exit code $($p.ExitCode)" }
+          Write-Host 'GUI smoke test passed'
+
       - name: Scan the runner (example output)
         shell: pwsh
         run: |

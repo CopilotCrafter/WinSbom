@@ -66,6 +66,24 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(candidate) || !File.Exists(candidate))
             candidate = Path.Combine(AppContext.BaseDirectory, "vulndb.json.gz");
         if (File.Exists(candidate)) { _dbPath = candidate; DbText.Text = "Vulnerability DB: " + Path.GetFileName(candidate) + " (loads on first check)"; }
+
+        if (App.SmokeTest) RunSmokeTest();
+    }
+
+    /// <summary>CI check: render every tab, fill the inventory from a scan-less SBOM, then exit with code 0.</summary>
+    private async void RunSmokeTest()
+    {
+        foreach (var i in Enumerable.Range(0, Tabs.Items.Count)) { Tabs.SelectedIndex = i; await Task.Delay(300); }
+        var sbom = Environment.GetEnvironmentVariable("WINSBOM_SMOKETEST_SBOM");
+        if (!string.IsNullOrEmpty(sbom) && File.Exists(sbom))
+        {
+            await OpenSbomAsync(sbom);
+            ViewList.IsChecked = true; await Task.Delay(300);
+            ViewTree.IsChecked = true; await Task.Delay(300);
+            Tabs.SelectedIndex = 2; await Task.Delay(300);
+        }
+        Console.WriteLine("SMOKETEST OK");
+        Application.Current.Shutdown(0);
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)

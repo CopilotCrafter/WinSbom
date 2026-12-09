@@ -7,6 +7,9 @@
     <RootNamespace>WinSbom.Gui</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- WPF needs ICU/NLS culture data (fonts, en-US). Never enable invariant globalization here. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WinSbom.Core\WinSbom.Core.csproj" />

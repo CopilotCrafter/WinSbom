@@ -21,6 +21,8 @@ public sealed class Inventory
     public List<Component> Components { get; } = new();
     public List<CollectorStatus> Collectors { get; } = new();
     public List<KeyValuePair<string, string>> MetadataProperties { get; } = new();
+    /// <summary>CycloneDX lifecycle phases: "operations" for machine scans, "pre-build" for source scans.</summary>
+    public List<string> Lifecycles { get; } = new() { "operations" };
     public string ToolVersion { get; set; } = typeof(Inventory).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
     public IEnumerable<Component> All => new[] { Root }.Concat(Components);

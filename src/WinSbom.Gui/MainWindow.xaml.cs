@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private List<Finding> _findings = new();
     private readonly ObservableCollection<FindingRow> _rows = new();
     private readonly ObservableCollection<string> _paths = new();
+    private readonly ObservableCollection<string> _sources = new();
     private List<DiffEntry> _diff = new();
     private CancellationTokenSource? _cts;
     private readonly StringBuilder _log = new();
@@ -38,6 +39,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         PathList.ItemsSource = _paths;
+        SourceList.ItemsSource = _sources;
         VulnGrid.ItemsSource = _rows;
         TStatus.ItemsSource = new[] { "Open", "Affected", "Not affected", "False positive", "Resolved" };
         TJustification.ItemsSource = new[] { "" }.Concat(TriageStore.Justifications).ToList();
@@ -56,6 +58,7 @@ public partial class MainWindow : Window
         var dir = string.IsNullOrEmpty(_settings.OutputDir) ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) : _settings.OutputDir;
         OutputPath.Text = Path.Combine(dir, $"{Environment.MachineName}-{DateTime.Now:yyyyMMdd-HHmm}.cdx.json");
         foreach (var p in _settings.ExtraPaths.Where(Directory.Exists)) _paths.Add(p);
+        foreach (var p in _settings.SourcePaths.Where(Directory.Exists)) _sources.Add(p);
 
         // Command line: WinSbom.exe <sbom.json>
         var args = Environment.GetCommandLineArgs().Skip(1).ToList();
@@ -90,6 +93,7 @@ public partial class MainWindow : Window
     {
         _cts?.Cancel();
         _settings.ExtraPaths = _paths.ToList();
+        _settings.SourcePaths = _sources.ToList();
         try { _settings.OutputDir = Path.GetDirectoryName(OutputPath.Text) ?? ""; } catch { }
         _settings.DbPath = _dbPath;
         _settings.Save();
@@ -123,6 +127,39 @@ public partial class MainWindow : Window
         if (PathList.SelectedItem is string s) _paths.Remove(s);
     }
 
+    private void OnAddSource(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "Source code folder (solution / repository root)", Multiselect = true };
+        if (dlg.ShowDialog(this) == true)
+            foreach (var f in dlg.FolderNames) if (!_sources.Contains(f)) _sources.Add(f);
+        if (OptSourceOnly.IsChecked == true) SuggestSourceOutputName();
+    }
+
+    private void OnRemoveSource(object sender, RoutedEventArgs e)
+    {
+        if (SourceList.SelectedItem is string s) _sources.Remove(s);
+    }
+
+    private void OnSourceOnlyChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        var only = OptSourceOnly.IsChecked == true;
+        MachineOptions.IsEnabled = !only;
+        PathList.IsEnabled = !only;
+        if (only) SuggestSourceOutputName();
+    }
+
+    private void SuggestSourceOutputName()
+    {
+        if (_sources.Count == 0) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(OutputPath.Text) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            OutputPath.Text = Path.Combine(dir, $"{Path.GetFileName(_sources[0].TrimEnd('\\', '/'))}-source-{DateTime.Now:yyyyMMdd-HHmm}.cdx.json");
+        }
+        catch { }
+    }
+
     private void OnBrowseOutput(object sender, RoutedEventArgs e)
     {
         var dlg = new SaveFileDialog { Filter = JsonFilter, FileName = Path.GetFileName(OutputPath.Text), DefaultExt = ".cdx.json" };
@@ -146,8 +183,16 @@ public partial class MainWindow : Window
             Hash = OptHash.IsChecked == true,
             Signers = OptSigners.IsChecked == true,
             GenerateCpe = OptCpe.IsChecked == true,
-            Paths = _paths.ToList(),
+            Paths = OptSourceOnly.IsChecked == true ? new List<string>() : _paths.ToList(),
+            SourcePaths = _sources.ToList(),
+            SourceOnly = OptSourceOnly.IsChecked == true,
+            SourceVersion = string.IsNullOrWhiteSpace(SourceVersion.Text) ? null : SourceVersion.Text.Trim(),
         };
+        if (opts.SourceOnly && opts.SourcePaths.Count == 0)
+        {
+            MessageBox.Show(this, "Add at least one source code folder.", "WinSbom");
+            return;
+        }
 
         _log.Clear(); LogBox.Clear();
         StartButton.IsEnabled = false; CancelButton.IsEnabled = true;
@@ -593,6 +638,7 @@ public sealed class Settings
     public string? DbPath { get; set; }
     public string OutputDir { get; set; } = "";
     public List<string> ExtraPaths { get; set; } = new();
+    public List<string> SourcePaths { get; set; } = new();
 
     private static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinSbom", "settings.json");
 

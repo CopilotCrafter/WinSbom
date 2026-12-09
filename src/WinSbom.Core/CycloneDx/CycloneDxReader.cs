@@ -24,6 +24,11 @@ public static class CycloneDxReader
         if (r.TryGetProperty("metadata", out var md))
         {
             if (md.TryGetProperty("timestamp", out var ts) && DateTimeOffset.TryParse(ts.GetString(), out var t)) inv.Timestamp = t;
+            if (md.TryGetProperty("lifecycles", out var lc) && lc.ValueKind == JsonValueKind.Array)
+            {
+                inv.Lifecycles.Clear();
+                foreach (var l in lc.EnumerateArray()) if (Str(l, "phase") is { } ph) inv.Lifecycles.Add(ph);
+            }
             if (md.TryGetProperty("component", out var root))
             {
                 inv.Root = ReadComponent(root, "machine");

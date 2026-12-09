@@ -65,7 +65,36 @@ Run @('check', $w, '--db', $db, '--vex', $vex) | Out-Null
 $v = Get-Content $vex -Raw | ConvertFrom-Json
 Assert (($v.vulnerabilities | Where-Object { $_.id -eq 'CVE-0000-0001' }).analysis.state -eq 'not_affected') 'triage verdict exported to VEX'
 
-# 5. diff
+# 5. source-code SBOM (C#/.NET + C/C++)
+# git cannot store nested .git entries, so the submodule metadata is created here
+$cpp = Join-Path $fx 'src/cpp'
+New-Item -ItemType Directory -Force (Join-Path $cpp '.git/modules/extern/open62541') | Out-Null
+Set-Content -NoNewline (Join-Path $cpp 'extern/open62541/.git') "gitdir: ../../.git/modules/extern/open62541`n"
+Set-Content -NoNewline (Join-Path $cpp '.git/modules/extern/open62541/HEAD') "4a1c2a3e1b0f5d6c7e8f9a0b1c2d3e4f5a6b7c8d`n"
+Set-Content -NoNewline (Join-Path $cpp '.git/modules/extern/open62541/packed-refs') "# pack-refs with: peeled fully-peeled sorted`n4a1c2a3e1b0f5d6c7e8f9a0b1c2d3e4f5a6b7c8d refs/tags/v1.3.8`n"
+
+$srcSbom = Join-Path $out 'source.cdx.json'
+Assert ((Run @('source', (Join-Path $fx 'src'), '--out', $srcSbom, '--version', '1.3.0', '--quiet')) -eq 0) 'source scan exits 0'
+$sb = Get-Content $srcSbom -Raw | ConvertFrom-Json
+Assert ($sb.metadata.lifecycles.phase -contains 'pre-build') 'source SBOM lifecycle pre-build'
+Assert ($sb.metadata.component.version -eq '1.3.0') 'source SBOM root version'
+$sp = $sb.components | Where-Object { $_.purl } | ForEach-Object { $_.purl }
+foreach ($p in 'pkg:nuget/Newtonsoft.Json@12.0.1', 'pkg:nuget/Serilog@2.10.0', 'pkg:nuget/System.Text.Encodings.Web@8.0.0', 'pkg:nuget/log4net@2.0.8',
+               'pkg:generic/vcpkg/openssl@3.0.8', 'pkg:generic/vcpkg/fmt@10.1.1', 'pkg:conan/libmodbus@3.1.10',
+               'pkg:github/nlohmann/json@v3.11.2', 'pkg:github/fmtlib/fmt@10.1.1', 'pkg:github/open62541/open62541@v1.3.8') {
+    Assert ($sp -contains $p) "source SBOM contains $p"
+}
+Assert (@($sb.components | Where-Object { $_.name -eq 'sqlite3' -and $_.version -eq '3.39.2' }).Count -eq 1) 'vendored sqlite3 found via version header'
+Assert (@($sb.components | Where-Object { $_.name -eq 'MachineApp' }).Count -eq 1) 'C# project from solution'
+Assert (@($sb.components | Where-Object { $_.name -eq 'NativeDriver' }).Count -eq 1) 'C++ vcxproj from solution'
+$sj = Join-Path $out 'source-findings.json'
+Run @('check', $srcSbom, '--db', $db, '--json', $sj) | Out-Null
+$sf = Get-Content $sj -Raw | ConvertFrom-Json
+Assert (@($sf | Where-Object { $_.Id -eq 'CVE-2022-37434' -and $_.Confidence -eq 'High' }).Count -ge 1) 'zlib 1.2.11 CVE matched via mapped CPE'
+Assert (@($sf | Where-Object { $_.Id -eq 'CVE-2024-30105' }).Count -eq 1) 'System.Text.Json 8.0.0 from packages.lock.json matched'
+Assert (@($sf | Where-Object { $_.Id -in 'CVE-2023-0286', 'CVE-2022-35737', 'CVE-2023-38545' }).Count -eq 0) 'fixed versions (openssl 3.0.8, sqlite 3.39.2, curl 8.4.0) not reported'
+
+# 6. diff
 $d = Join-Path $out 'diff.json'
 Assert ((Run @('diff', $w, $sbom, '--format', 'json', '--out', $d)) -eq 0) 'diff exits 0'
 Write-Host "`nSELFTEST PASSED"

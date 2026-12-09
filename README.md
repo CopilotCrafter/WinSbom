@@ -28,6 +28,34 @@ The offline vulnerability database is on the **[vulndb](../../releases/tag/vulnd
 | **Beckhoff TwinCAT** | Registry, boot folder, `tcpkg` | See below. |
 | Deep scan (`--deep`, `--path`) | Application folders | EXE/DLL/SYS: version, hash, signer, .NET assembly references. Dependencies from `*.deps.json`, `packages.config`, `node_modules`, Python `*.dist-info`, JAR `pom.properties` (incl. shaded), TwinCAT `.plcproj`/`.tsproj`. |
 
+### Source-code SBOM (C#/.NET and C/C++)
+
+`WinSbomCli source <dir>`, or in the GUI: add folders under *Source code* and optionally tick *Source code only*. This produces an SBOM of your own software from its build files. Nothing is compiled or executed and no network is used. The SBOM lifecycle is `pre-build`.
+
+**C# / .NET (also VB, F#)**
+
+* **Projects:** `.sln` files and the projects they list (`.csproj`, `.vbproj`, `.fsproj`, `.vcxproj`), with ProjectReferences as dependency edges.
+* **NuGet versions:** for each project the best available source is used, in this order:
+  1. `packages.lock.json`: exact versions, transitive dependencies, content hashes.
+  2. `obj/project.assets.json`: written by `dotnet restore`.
+  3. `PackageReference` as declared. Versions are resolved through `Directory.Packages.props` (central package management), `VersionOverride` and `$(Properties)` from `Directory.Build.props`.
+* **Legacy projects:** `packages.config` and `HintPath`/`Import` references into a `packages\Id.Version` folder.
+* **Build-only packages** (`PrivateAssets="all"`, development dependencies) are flagged with `winsbom:dependency-scope=build-only`.
+* **Tip:** enable `RestorePackagesWithLockFile` so the SBOM contains exact transitive versions.
+
+**C / C++**
+
+| Source | What is read |
+|---|---|
+| vcpkg | `vcpkg.json`: dependencies, `overrides`, baseline. Plus the installed status database (`vcpkg_installed/vcpkg/status`) for the exact resolved versions, triplets and port dependencies. |
+| Conan | `conan.lock` (v1 and v2), otherwise `conanfile.txt` / `conanfile.py`. Tool requirements are flagged as build-only. |
+| CMake | `FetchContent_Declare`, `ExternalProject_Add`, `CPMAddPackage` (with tag or URL version and a GitHub purl), and `find_package` (declared; version resolved by vcpkg/Conan or headers). |
+| Git submodules | `.gitmodules` plus the checked-out commit and tag, read straight from `.git` (no git needed). |
+| Vendored libraries | Copied-in libraries are recognised by their own version headers: zlib, OpenSSL, SQLite, curl, libpng, expat, libxml2, Boost, nlohmann/json, fmt, spdlog, zstd, lz4, pugixml, tinyxml2, mbedTLS, open62541, libjpeg-turbo, protobuf, libssh/libssh2, PCRE2, libzip, libarchive, nghttp2, libuv, c-ares, libevent, FreeType, ICU, jsoncpp, libmodbus, Qt, xz, RapidJSON, Mosquitto, cJSON, HDF5, gSOAP. |
+| `.vcxproj` | Configuration type, toolset, linked `.lib` files, native NuGet imports. |
+
+About 50 well-known C/C++ libraries are mapped to their NVD vendor/product, so they are checked for CVEs with **high** confidence.
+
 ### TwinCAT details
 
 * **Version and build.** Read in this order: boot `CurrentConfig.xml` (`TcVersion`), the XAE/XAR uninstall entries, `TcSysSrv.exe`, then the registry.
@@ -57,6 +85,8 @@ Verdicts are stored next to the SBOM (`machine.cdx.json` → `machine.triage.jso
 
 ```text
 WinSbomCli scan --out C:\sbom\machine.cdx.json --deep --path D:\MachineSoftware --csv --html
+WinSbomCli source D:\repos\EquipmentControl --version 2.4.0 --out equipment-2.4.0-source.cdx.json
+WinSbomCli scan --deep --source D:\repos\EquipmentControl          # machine + source in one SBOM
 WinSbomCli diff old.cdx.json new.cdx.json --format md --out changes.md
 WinSbomCli check machine.cdx.json --db vulndb.json.gz --html report.html --vex machine.vex.json --fail-on high
 WinSbomCli triage machine.cdx.json --id CVE-2024-1234 --component "TwinCAT 3" --status not-affected --justification requires_configuration --comment "port closed"

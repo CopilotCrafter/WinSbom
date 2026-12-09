@@ -1,0 +1,9 @@
+[requires]
+libmodbus/3.1.10
+protobuf/3.21.12
+
+[tool_requires]
+cmake/3.27.7
+
+[generators]
+CMakeDeps

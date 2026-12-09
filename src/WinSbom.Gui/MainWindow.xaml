@@ -82,6 +82,7 @@
           <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
               <TextBlock Style="{StaticResource SectionHeader}" Margin="0,0,0,4" Text="What to scan"/>
+              <StackPanel x:Name="MachineOptions">
               <CheckBox x:Name="OptDeep" IsChecked="True" Content="Deep scan inside application folders (files + dependencies)"/>
               <CheckBox x:Name="OptTwinCat" IsChecked="True" Content="Beckhoff TwinCAT (version, packages, PLC libraries, boot project)"/>
               <CheckBox x:Name="OptHotfixes" IsChecked="True" Content="Windows updates (KB list)"/>
@@ -97,6 +98,8 @@
                 </ComboBox>
               </StackPanel>
 
+              </StackPanel>
+
               <TextBlock Style="{StaticResource SectionHeader}" Text="Details"/>
               <CheckBox x:Name="OptHash" IsChecked="True" Content="SHA-256 hashes"/>
               <CheckBox x:Name="OptSigners" IsChecked="True" Content="Authenticode signer"/>
@@ -107,6 +110,21 @@
               <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                 <Button Content="Add folder…" Click="OnAddPath"/>
                 <Button Content="Remove" Click="OnRemovePath"/>
+              </StackPanel>
+
+              <TextBlock Style="{StaticResource SectionHeader}" Text="Source code (C#/.NET, C/C++)"/>
+              <TextBlock Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,4"
+                         Text="Reads .sln/.csproj/.vcxproj, NuGet lock files, Directory.Packages.props, vcpkg, Conan, CMake, git submodules and vendored libraries (version headers)."/>
+              <ListBox x:Name="SourceList" Height="80"/>
+              <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <Button Content="Add source folder…" Click="OnAddSource"/>
+                <Button Content="Remove" Click="OnRemoveSource"/>
+              </StackPanel>
+              <CheckBox x:Name="OptSourceOnly" Content="Source code only (skip this machine's inventory)" Margin="0,6,0,0"
+                        Checked="OnSourceOnlyChanged" Unchecked="OnSourceOnlyChanged"/>
+              <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <TextBlock Text="Product version (optional):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="SourceVersion" Width="110" VerticalContentAlignment="Center"/>
               </StackPanel>
 
               <TextBlock Style="{StaticResource SectionHeader}" Text="Save SBOM to"/>

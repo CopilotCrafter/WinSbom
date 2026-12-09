@@ -15,6 +15,9 @@ USAGE
   WinSbomCli scan   [--out <file.cdx.json>] [--deep] [--path <dir>]... [--files none|pe|all]
                     [--no-hash] [--no-signers] [--no-cpe] [--no-twincat] [--no-hotfixes]
                     [--ms-drivers] [--system-appx] [--ms-app-files] [--csv] [--html] [--quiet]
+                    [--source <dir>]... [--source-only] [--source-version <v>]
+  WinSbomCli source <dir>... [--out <file.cdx.json>] [--version <v>] [--csv] [--html]
+                    Source-code SBOM for C#/.NET and C/C++ trees (same as scan --source-only)
   WinSbomCli diff   <old.cdx.json> <new.cdx.json> [--format text|md|json] [--out <file>]
   WinSbomCli check  <sbom.cdx.json> --db <vulndb.json.gz> [--triage <file>] [--min-confidence low|medium|high]
                     [--csv <file>] [--html <file>] [--vex <file>] [--sbom-vex <file>] [--json <file>]
@@ -42,6 +45,7 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
             return args[0].ToLowerInvariant() switch
             {
                 "scan" => Scan(a),
+                "source" => Scan(a, sourceCommand: true),
                 "diff" => Diff(a),
                 "check" => Check(a),
                 "vulndb" => VulnDbCmd(a),
@@ -70,8 +74,11 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
 
     // ------------------------------------------------------------------ scan
 
-    private static int Scan(Args a)
+    private static int Scan(Args a, bool sourceCommand = false)
     {
+        var sources = a.Many("source");
+        var sourceOnly = sourceCommand || a.Flag("source-only");
+        var sourceVersion = a.Opt(sourceCommand ? "version" : "source-version");
         var opts = new ScanOptions
         {
             Deep = a.Flag("deep"),
@@ -85,14 +92,20 @@ Exit codes: 0 ok, 1 usage/error, 2 'check --fail-on' threshold reached.
             IncludeMicrosoftDrivers = a.Flag("ms-drivers"),
             IncludeSystemAppx = a.Flag("system-appx"),
             IncludeMicrosoftAppFiles = a.Flag("ms-app-files"),
+            SourcePaths = sources,
+            SourceOnly = sourceOnly,
+            SourceVersion = sourceVersion,
         };
         var quiet = a.Flag("quiet");
         var csv = a.Flag("csv");
         var html = a.Flag("html");
-        var output = a.Opt("out") ?? $"{Environment.MachineName}-{DateTime.Now:yyyyMMdd-HHmm}.cdx.json";
+        if (sourceCommand) sources.AddRange(a.Positional()); // after all flags have been consumed
+        if (sourceOnly && sources.Count == 0) throw new ArgumentException("source scan needs at least one folder");
+        var defaultName = sourceOnly ? Path.GetFileName(Path.GetFullPath(sources[0]).TrimEnd('\\', '/')) + "-source" : Environment.MachineName;
+        var output = a.Opt("out") ?? $"{defaultName}-{DateTime.Now:yyyyMMdd-HHmm}.cdx.json";
         a.EnsureConsumed();
 
-        if (!Scanner.IsElevated()) Console.Error.WriteLine("WARNING: not running elevated - some drivers, per-user apps and Appx packages may be missing.");
+        if (!sourceOnly && !Scanner.IsElevated()) Console.Error.WriteLine("WARNING: not running elevated - some drivers, per-user apps and Appx packages may be missing.");
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
         var inv = new Scanner().Run(opts, quiet ? null : Console.WriteLine, ct: cts.Token);

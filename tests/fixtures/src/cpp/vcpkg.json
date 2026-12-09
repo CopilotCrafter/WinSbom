@@ -1,0 +1,25 @@
+{
+ "name": "equipment-native",
+ "version": "1.3.0",
+ "builtin-baseline": "3426db05b996481ca31e95fff3734cf23e0f51bc",
+ "dependencies": [
+  "openssl",
+  "zlib",
+  {
+   "name": "curl",
+   "features": [
+    "ssl"
+   ]
+  },
+  {
+   "name": "fmt",
+   "version>=": "9.1.0"
+  }
+ ],
+ "overrides": [
+  {
+   "name": "fmt",
+   "version": "10.1.1"
+  }
+ ]
+}

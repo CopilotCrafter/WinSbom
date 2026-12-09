@@ -118,13 +118,15 @@ public sealed class VulnMatcher
         var vendor = Cpe.Unescape(parts[3]).ToLowerInvariant();
         var product = Cpe.Unescape(parts[4]).ToLowerInvariant();
         var hw = parts[11];
-        var derived = c.GetProperty(Props.CpeSource) == "derived";
+        var cpeSource = c.GetProperty(Props.CpeSource);
+        var derived = cpeSource == "derived";
+        var mapped = cpeSource == "mapped"; // known C/C++ library mapped to its NVD vendor:product
         var version = c.Version!;
         if (parts[5] != "*" && parts[5] != "-") version = Cpe.Unescape(parts[5]);
 
         var candidates = new List<(string Key, Confidence Conf)>();
         var exactKey = vendor + ":" + product;
-        if (_db.Cpe.ContainsKey(exactKey)) candidates.Add((exactKey, derived ? Confidence.High : Confidence.Medium));
+        if (_db.Cpe.ContainsKey(exactKey)) candidates.Add((exactKey, derived || mapped ? Confidence.High : Confidence.Medium));
         else if (!derived)
         {
             // Loose: same product token, vendor token appears in publisher/name

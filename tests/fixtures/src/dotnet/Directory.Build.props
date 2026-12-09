@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <Version>2.4.0</Version>
+    <SerilogVersion>2.10.0</SerilogVersion>
+  </PropertyGroup>
+</Project>

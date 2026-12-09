@@ -78,7 +78,9 @@ public static class CycloneDxWriter
         w.WriteStartObject();
         w.WriteString("timestamp", inv.Timestamp.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"));
         w.WritePropertyName("lifecycles");
-        w.WriteStartArray(); w.WriteStartObject(); w.WriteString("phase", "operations"); w.WriteEndObject(); w.WriteEndArray();
+        w.WriteStartArray();
+        foreach (var phase in inv.Lifecycles.Distinct()) { w.WriteStartObject(); w.WriteString("phase", phase); w.WriteEndObject(); }
+        w.WriteEndArray();
         WriteTools(w, inv.ToolVersion);
         w.WritePropertyName("component");
         WriteComponent(w, inv.Root, includeRef: true);

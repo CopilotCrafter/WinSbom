@@ -1,0 +1,38 @@
+Package: openssl
+Version: 3.0.8
+Port-Version: 1
+Depends: vcpkg-cmake
+Architecture: x64-windows
+Multi-Arch: same
+Abi: aaa
+Status: install ok installed
+
+Package: zlib
+Version: 1.2.11
+Architecture: x64-windows
+Multi-Arch: same
+Abi: bbb
+Status: install ok installed
+
+Package: curl
+Version: 8.4.0
+Depends: zlib, openssl
+Architecture: x64-windows
+Multi-Arch: same
+Abi: ccc
+Status: install ok installed
+
+Package: curl
+Feature: ssl
+Depends: openssl
+Architecture: x64-windows
+Multi-Arch: same
+Description:
+Status: install ok installed
+
+Package: vcpkg-cmake
+Version: 2023-05-04
+Architecture: x64-windows
+Multi-Arch: same
+Abi: ddd
+Status: install ok installed
